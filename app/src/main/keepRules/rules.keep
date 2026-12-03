@@ -1,0 +1,12 @@
+# Project R8 keep rules (AGP merges all .keep files in src/main/keepRules)
+
+# JLatexMath invokes *_macro methods on PredefMacros via Class.forName / getDeclaredMethod
+-keepclassmembers class org.scilab.forge.jlatexmath.PredefMacros {
+    public <init>();
+    public static *** *_macro(org.scilab.forge.jlatexmath.TeXParser, java.lang.String[]);
+}
+
+# JLatexMath loads AlphabetRegistration implementations (e.g. GreekRegistration) via Class.forName().newInstance()
+-keep class * implements org.scilab.forge.jlatexmath.AlphabetRegistration {
+    public <init>();
+}
