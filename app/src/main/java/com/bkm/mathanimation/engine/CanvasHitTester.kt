@@ -89,6 +89,182 @@ object CanvasHitTester {
         )
     }
 
+    private fun resolveClipWorldTransform(
+        clip: MathClip,
+        project: MathProject?,
+        timeSec: Float,
+        clipMap: Map<String, MathClip>? = null,
+        expressionCache: ExpressionCache? = null,
+        params: Map<String, Double> = emptyMap()
+    ): ResolvedWorldTransform {
+        val map = clipMap ?: project?.clips?.associateBy { it.id } ?: emptyMap()
+        return HierarchyResolver.resolveWorldTransform(
+            clip = clip,
+            clipMap = map,
+            timeSec = timeSec,
+            t = timeSec.toDouble(),
+            params = params,
+            expressionCache = expressionCache
+        )
+    }
+
+    private fun resolveConnectorEndpoints(
+        connector: MathObject.SmartConnector,
+        worldZ: Float,
+        clipMap: Map<String, MathClip>,
+        timeSec: Float,
+        expressionCache: ExpressionCache? = null,
+        params: Map<String, Double> = emptyMap()
+    ): Pair<Triple<Float, Float, Float>, Triple<Float, Float, Float>> {
+        val t1 = connector.fromClipId.takeIf { it.isNotBlank() }
+            ?.let { clipMap[it] }
+            ?.let {
+                HierarchyResolver.resolveWorldTransform(
+                    clip = it,
+                    clipMap = clipMap,
+                    timeSec = timeSec,
+                    t = timeSec.toDouble(),
+                    params = params,
+                    expressionCache = expressionCache
+                )
+            }
+        val t2 = connector.toClipId.takeIf { it.isNotBlank() }
+            ?.let { clipMap[it] }
+            ?.let {
+                HierarchyResolver.resolveWorldTransform(
+                    clip = it,
+                    clipMap = clipMap,
+                    timeSec = timeSec,
+                    t = timeSec.toDouble(),
+                    params = params,
+                    expressionCache = expressionCache
+                )
+            }
+        val p1 = Triple(t1?.x ?: connector.startX, t1?.y ?: connector.startY, t1?.z ?: worldZ)
+        val p2 = Triple(t2?.x ?: connector.endX, t2?.y ?: connector.endY, t2?.z ?: worldZ)
+        return p1 to p2
+    }
+
+    private data class AngleArcScreenBounds(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float
+    )
+
+    private fun computeAngleArcScreenBounds(
+        arc: MathObject.AngleArc,
+        resolved: ResolvedWorldTransform,
+        mapper: WorldCoordinateMapper,
+        clipMap: Map<String, MathClip>,
+        timeSec: Float,
+        expressionCache: ExpressionCache?,
+        params: Map<String, Double>,
+        pad: Float
+    ): AngleArcScreenBounds {
+        val cache = expressionCache ?: ExpressionCache()
+        fun resolveVecStartAndAngle(vecClipId: String): Pair<Triple<Float, Float, Float>, Double>? {
+            val vecClip = vecClipId.takeIf { it.isNotBlank() }?.let { clipMap[it] } ?: return null
+            val vec = vecClip.mathObject as? MathObject.MathVector ?: return null
+            val tf = HierarchyResolver.resolveWorldTransform(
+                clip = vecClip,
+                clipMap = clipMap,
+                timeSec = timeSec,
+                t = timeSec.toDouble(),
+                params = params,
+                expressionCache = cache
+            )
+            val lsx = resolveExpr(cache, vec.startXExpr, vec.startX, timeSec, params)
+            val lsy = resolveExpr(cache, vec.startYExpr, vec.startY, timeSec, params)
+            val lsz = resolveExpr(cache, vec.startZExpr, vec.startZ, timeSec, params)
+            val lex = resolveExpr(cache, vec.endXExpr, vec.endX, timeSec, params)
+            val ley = resolveExpr(cache, vec.endYExpr, vec.endY, timeSec, params)
+            val rad = -Math.toRadians(tf.rotationDeg.toDouble())
+            val cosA = cos(rad).toFloat()
+            val sinA = sin(rad).toFloat()
+            val wsx = tf.x + tf.scale * (lsx * cosA - lsy * sinA)
+            val wsy = tf.y + tf.scale * (lsx * sinA + lsy * cosA)
+            val wsz = tf.z + tf.scale * lsz
+            val wex = tf.x + tf.scale * (lex * cosA - ley * sinA)
+            val wey = tf.y + tf.scale * (lex * sinA + ley * cosA)
+            val ang = kotlin.math.atan2((wey - wsy).toDouble(), (wex - wsx).toDouble())
+            return Triple(wsx, wsy, wsz) to ang
+        }
+
+        val rA = resolveVecStartAndAngle(arc.vectorAClipId)
+        val rB = resolveVecStartAndAngle(arc.vectorBClipId)
+        val vertex = rA?.first ?: rB?.first ?: Triple(resolved.x, resolved.y, resolved.z)
+        val radA = rA?.second ?: Math.toRadians((arc.angleADeg - resolved.rotationDeg).toDouble())
+        val radB = rB?.second ?: Math.toRadians((arc.angleBDeg - resolved.rotationDeg).toDouble())
+
+        var delta = (radB - radA) % (2.0 * kotlin.math.PI)
+        if (delta > kotlin.math.PI) delta -= 2.0 * kotlin.math.PI
+        if (delta < -kotlin.math.PI) delta += 2.0 * kotlin.math.PI
+        if (arc.useReflexAngle) {
+            delta = when {
+                abs(delta) <= 1e-4 -> 2.0 * kotlin.math.PI
+                delta >= 0.0 -> delta - 2.0 * kotlin.math.PI
+                else -> delta + 2.0 * kotlin.math.PI
+            }
+        }
+
+        val radius = (arc.arcRadius * resolved.scale).coerceIn(0.15f, 4.5f)
+        var minSx = Float.POSITIVE_INFINITY
+        var maxSx = Float.NEGATIVE_INFINITY
+        var minSy = Float.POSITIVE_INFINITY
+        var maxSy = Float.NEGATIVE_INFINITY
+
+        fun include(wx: Float, wy: Float, wz: Float) {
+            val pt = mapper.project3D(wx, wy, wz)
+            if (pt.isVisible) {
+                minSx = min(minSx, pt.screenX)
+                maxSx = max(maxSx, pt.screenX)
+                minSy = min(minSy, pt.screenY)
+                maxSy = max(maxSy, pt.screenY)
+            }
+        }
+
+        include(vertex.first, vertex.second, vertex.third)
+        for (i in 0..8) {
+            val ang = radA + delta * (i / 8.0)
+            include(
+                vertex.first + cos(ang).toFloat() * radius,
+                vertex.second + sin(ang).toFloat() * radius,
+                vertex.third
+            )
+        }
+        return if (minSx.isFinite() && minSy.isFinite()) {
+            AngleArcScreenBounds(minSx - pad, minSy - pad, maxSx + pad, maxSy + pad)
+        } else {
+            val cx = mapper.width * 0.5f
+            val cy = mapper.height * 0.5f
+            AngleArcScreenBounds(cx - pad, cy - pad, cx + pad, cy + pad)
+        }
+    }
+
+    private fun computeAngleArcWorldRect(
+        arc: MathObject.AngleArc,
+        resolved: ResolvedWorldTransform,
+        mapper: WorldCoordinateMapper,
+        clipMap: Map<String, MathClip>,
+        timeSec: Float,
+        expressionCache: ExpressionCache?,
+        params: Map<String, Double>,
+        pad: Float
+    ): RectF {
+        val b = computeAngleArcScreenBounds(
+            arc = arc,
+            resolved = resolved,
+            mapper = mapper,
+            clipMap = clipMap,
+            timeSec = timeSec,
+            expressionCache = expressionCache,
+            params = params,
+            pad = pad
+        )
+        return RectF(b.left, b.top, b.right, b.bottom)
+    }
+
     fun computeClipScreenRect(
         clip: MathClip,
         mapper: WorldCoordinateMapper,
@@ -100,7 +276,56 @@ object CanvasHitTester {
         minTouchPadPx: Float = 48f
     ): RectF {
         val clipLocalTime = (timeSec - clip.startTimeSec).coerceAtLeast(0f)
-        val transform = KeyframeEvaluator.evaluateClipTransform(clip, clipLocalTime)
+        val clipMap = project?.clips?.associateBy { it.id } ?: emptyMap()
+        val resolved = HierarchyResolver.resolveWorldTransform(
+            clip = clip,
+            clipMap = clipMap,
+            timeSec = timeSec,
+            t = timeSec.toDouble(),
+            params = params,
+            expressionCache = expressionCache
+        )
+        val transform = resolved.toEvaluatedTransform()
+
+        if (clip.mathObject is MathObject.SmartConnector) {
+            val (p1World, p2World) = resolveConnectorEndpoints(
+                connector = clip.mathObject,
+                worldZ = resolved.z,
+                clipMap = clipMap,
+                timeSec = timeSec,
+                expressionCache = expressionCache,
+                params = params
+            )
+            val p1 = mapper.project3D(p1World.first, p1World.second, p1World.third)
+            val p2 = mapper.project3D(p2World.first, p2World.second, p2World.third)
+            val pad = max(mapper.pxAt1080p(18f), minTouchPadPx * 0.45f)
+            return if (p1.isVisible && p2.isVisible) {
+                RectF(
+                    min(p1.screenX, p2.screenX) - pad,
+                    min(p1.screenY, p2.screenY) - pad,
+                    max(p1.screenX, p2.screenX) + pad,
+                    max(p1.screenY, p2.screenY) + pad
+                )
+            } else {
+                val cx = mapper.width * 0.5f
+                val cy = mapper.height * 0.5f
+                RectF(cx - pad, cy - pad, cx + pad, cy + pad)
+            }
+        }
+
+        if (clip.mathObject is MathObject.AngleArc) {
+            val pad = max(mapper.pxAt1080p(16f), minTouchPadPx * 0.45f)
+            return computeAngleArcWorldRect(
+                arc = clip.mathObject,
+                resolved = resolved,
+                mapper = mapper,
+                clipMap = clipMap,
+                timeSec = timeSec,
+                expressionCache = expressionCache,
+                params = params,
+                pad = pad
+            )
+        }
 
         if (mapper.is3DMode) {
             return computeClipScreenRect3D(
@@ -109,6 +334,8 @@ object CanvasHitTester {
                 timeSec = timeSec,
                 clipLocalTime = clipLocalTime,
                 transform = transform,
+                resolvedZ = resolved.z,
+                clipMap = clipMap,
                 latexBitmapCache = latexBitmapCache,
                 project = project,
                 expressionCache = expressionCache,
@@ -159,8 +386,16 @@ object CanvasHitTester {
         minVectorTouchPadPx: Float,
         rotationHandleOffsetPx: Float
     ): ClipOverlayGeometry {
-        val clipLocalTime = (timeSec - clip.startTimeSec).coerceAtLeast(0f)
-        val transform = KeyframeEvaluator.evaluateClipTransform(clip, clipLocalTime)
+        val clipMap = project.clips.associateBy { it.id }
+        val resolved = HierarchyResolver.resolveWorldTransform(
+            clip = clip,
+            clipMap = clipMap,
+            timeSec = timeSec,
+            t = timeSec.toDouble(),
+            params = params,
+            expressionCache = expressionCache
+        )
+        val transform = resolved.toEvaluatedTransform()
         val rect = computeClipScreenRect(
             clip = clip,
             mapper = mapper,
@@ -172,7 +407,10 @@ object CanvasHitTester {
             minTouchPadPx = minVectorTouchPadPx
         )
 
-        if (mapper.is3DMode) {
+        if (mapper.is3DMode ||
+            clip.mathObject is MathObject.SmartConnector ||
+            clip.mathObject is MathObject.AngleArc
+        ) {
             val pivotX = rect.centerX()
             val pivotY = rect.centerY()
             val (localCx, localCy) = computeLocalCenterWorld3D(clip, timeSec, expressionCache, params)
@@ -194,8 +432,8 @@ object CanvasHitTester {
                 val ex = resolveExpr(expressionCache, obj.endXExpr, obj.endX, timeSec, params)
                 val ey = resolveExpr(expressionCache, obj.endYExpr, obj.endY, timeSec, params)
                 val ez = resolveExpr(expressionCache, obj.endZExpr, obj.endZ, timeSec, params)
-                val p0 = projectClipPoint3D(mapper, sx, sy, sz, transform, clip.z)
-                val p1 = projectClipPoint3D(mapper, ex, ey, ez, transform, clip.z)
+                val p0 = projectClipPoint3D(mapper, sx, sy, sz, transform, resolved.z)
+                val p1 = projectClipPoint3D(mapper, ex, ey, ez, transform, resolved.z)
                 if (p0.isVisible) vecStart = ScreenPoint(p0.screenX, p0.screenY)
                 if (p1.isVisible) vecEnd = ScreenPoint(p1.screenX, p1.screenY)
             }
@@ -309,18 +547,39 @@ object CanvasHitTester {
         touchTolerancePx: Float = 32f
     ): String? {
         val params = ParameterEngine.evaluateParameters(project.parameters, timeSec)
+        val clipMap = project.clips.associateBy { it.id }
         val activeOrdered = project.clips
-            .filter { timeSec >= it.startTimeSec && timeSec <= it.startTimeSec + it.durationSec }
+            .filter { clip ->
+                clip.isVisible &&
+                    !clip.isLocked &&
+                    timeSec >= clip.startTimeSec &&
+                    timeSec <= clip.startTimeSec + clip.durationSec
+            }
             .let { list ->
                 if (!mapper.is3DMode) {
-                    list.asReversed()
+                    list.asReversed().sortedWith(
+                        compareByDescending<MathClip> { if (it.mathObject is MathObject.CoordinateGrid) 0 else 1 }
+                            .thenByDescending { it.zOrder }
+                            .thenByDescending { it.trackIndex }
+                    )
                 } else {
                     // Frontmost (smallest depth) first
-                    list.sortedBy { clip ->
-                        val localT = (timeSec - clip.startTimeSec).coerceAtLeast(0f)
-                        val tr = KeyframeEvaluator.evaluateClipTransform(clip, localT)
-                        mapper.project3D(tr.x, tr.y, clip.z).depth
-                    }
+                    list.asReversed().sortedWith(
+                        compareByDescending<MathClip> { if (it.mathObject is MathObject.CoordinateGrid) 0 else 1 }
+                            .thenBy { clip ->
+                                val tr = HierarchyResolver.resolveWorldTransform(
+                                    clip = clip,
+                                    clipMap = clipMap,
+                                    timeSec = timeSec,
+                                    t = timeSec.toDouble(),
+                                    params = params,
+                                    expressionCache = expressionCache
+                                )
+                                mapper.project3D(tr.x, tr.y, tr.z).depth
+                            }
+                            .thenByDescending { it.zOrder }
+                            .thenByDescending { it.trackIndex }
+                    )
                 }
             }
 
@@ -334,6 +593,7 @@ object CanvasHitTester {
                     tapX = tapX,
                     tapY = tapY,
                     clip = clip,
+                    clipMap = clipMap,
                     project = project,
                     timeSec = timeSec,
                     mapper = mapper,
@@ -356,6 +616,7 @@ object CanvasHitTester {
                     tapX = tapX,
                     tapY = tapY,
                     clip = clip,
+                    clipMap = clipMap,
                     timeSec = timeSec,
                     mapper = mapper,
                     ox = ox,
@@ -382,9 +643,16 @@ object CanvasHitTester {
         params: Map<String, Double>,
         paddingPx: Float
     ): Boolean {
+        if (!clip.isVisible || clip.isLocked) return false
         if (clip.mathObject is MathObject.CoordinateGrid) return true
-        val clipLocalTime = (timeSec - clip.startTimeSec).coerceAtLeast(0f)
-        val transform = KeyframeEvaluator.evaluateClipTransform(clip, clipLocalTime)
+        val resolved = resolveClipWorldTransform(
+            clip = clip,
+            project = project,
+            timeSec = timeSec,
+            expressionCache = expressionCache,
+            params = params
+        )
+        val transform = resolved.toEvaluatedTransform()
         val rect = computeClipScreenRect(
             clip = clip,
             mapper = mapper,
@@ -395,7 +663,10 @@ object CanvasHitTester {
             params = params,
             minTouchPadPx = paddingPx
         )
-        if (mapper.is3DMode) {
+        if (mapper.is3DMode ||
+            clip.mathObject is MathObject.SmartConnector ||
+            clip.mathObject is MathObject.AngleArc
+        ) {
             return tapX >= rect.left - paddingPx &&
                 tapX <= rect.right + paddingPx &&
                 tapY >= rect.top - paddingPx &&
@@ -467,6 +738,7 @@ object CanvasHitTester {
         tapX: Float,
         tapY: Float,
         clip: MathClip,
+        clipMap: Map<String, MathClip>,
         project: MathProject,
         timeSec: Float,
         mapper: WorldCoordinateMapper,
@@ -478,17 +750,64 @@ object CanvasHitTester {
         touchTolerancePx: Float
     ): Boolean {
         val clipLocalTime = (timeSec - clip.startTimeSec).coerceAtLeast(0f)
-        val transform = KeyframeEvaluator.evaluateClipTransform(clip, clipLocalTime)
+        val resolved = HierarchyResolver.resolveWorldTransform(
+            clip = clip,
+            clipMap = clipMap,
+            timeSec = timeSec,
+            t = timeSec.toDouble(),
+            params = params,
+            expressionCache = expressionCache
+        )
+        val transform = resolved.toEvaluatedTransform()
+
+        if (clip.mathObject is MathObject.SmartConnector) {
+            val (p1World, p2World) = resolveConnectorEndpoints(
+                connector = clip.mathObject,
+                worldZ = resolved.z,
+                clipMap = clipMap,
+                timeSec = timeSec,
+                expressionCache = expressionCache,
+                params = params
+            )
+            val p1 = mapper.project3D(p1World.first, p1World.second, p1World.third)
+            val p2 = mapper.project3D(p2World.first, p2World.second, p2World.third)
+            val pMid = mapper.project3D(
+                (p1World.first + p2World.first) * 0.5f,
+                (p1World.second + p2World.second) * 0.5f,
+                (p1World.third + p2World.third) * 0.5f
+            )
+            if (pMid.isVisible && hypot(tapX - pMid.screenX, tapY - pMid.screenY) <= max(touchTolerancePx, 56f)) {
+                return true
+            }
+            return p1.isVisible && p2.isVisible &&
+                distanceToSegment(tapX, tapY, p1.screenX, p1.screenY, p2.screenX, p2.screenY) <= max(touchTolerancePx, 36f)
+        }
+
+        if (clip.mathObject is MathObject.AngleArc) {
+            val bounds = computeAngleArcScreenBounds(
+                arc = clip.mathObject,
+                resolved = resolved,
+                mapper = mapper,
+                clipMap = clipMap,
+                timeSec = timeSec,
+                expressionCache = expressionCache,
+                params = params,
+                pad = max(touchTolerancePx, 28f)
+            )
+            return tapX >= bounds.left && tapX <= bounds.right && tapY >= bounds.top && tapY <= bounds.bottom
+        }
 
         if (mapper.is3DMode) {
             return isClipHit3D(
                 tapX = tapX,
                 tapY = tapY,
                 clip = clip,
+                clipMap = clipMap,
                 project = project,
                 timeSec = timeSec,
                 clipLocalTime = clipLocalTime,
                 transform = transform,
+                resolvedZ = resolved.z,
                 mapper = mapper,
                 latexBitmapCache = latexBitmapCache,
                 expressionCache = expressionCache,
@@ -572,6 +891,103 @@ object CanvasHitTester {
                     false
                 }
             }
+            is MathObject.ParametricCurve -> {
+                val t = timeSec.toDouble()
+                val uMin = expressionCache.evaluateParametric(obj.uMinExpr, u = 0.0, t = t, params = params)
+                    ?.takeIf { it.isFinite() } ?: 0.0
+                val uMax = expressionCache.evaluateParametric(obj.uMaxExpr, u = 0.0, t = t, params = params)
+                    ?.takeIf { it.isFinite() } ?: (2.0 * kotlin.math.PI)
+                val steps = 72
+                var prevX = 0f
+                var prevY = 0f
+                var hasPrev = false
+                for (i in 0..steps) {
+                    val u = uMin + (uMax - uMin) * (i.toDouble() / steps)
+                    val wx = expressionCache.evaluateParametric(obj.xExpr, u = u, t = t, params = params)?.toFloat()
+                    val wy = expressionCache.evaluateParametric(obj.yExpr, u = u, t = t, params = params)?.toFloat()
+                    if (wx == null || wy == null || !wx.isFinite() || !wy.isFinite() || abs(wx) > 50f || abs(wy) > 50f) {
+                        hasPrev = false
+                        continue
+                    }
+                    val sx = pivotX + (mapper.worldToScreenX(wx) - ox) * scale
+                    val sy = pivotY + (mapper.worldToScreenY(wy) - oy) * scale
+                    if (hasPrev) {
+                        if (distanceToSegment(localTap.x, localTap.y, prevX, prevY, sx, sy) <= touchTolerancePx) {
+                            return true
+                        }
+                    } else if (hypot(localTap.x - sx, localTap.y - sy) <= touchTolerancePx) {
+                        return true
+                    }
+                    prevX = sx
+                    prevY = sy
+                    hasPrev = true
+                }
+                false
+            }
+            is MathObject.NumberLine -> {
+                val halfLen = obj.visualLength.coerceIn(2f, 18f) * 0.5f
+                val halfH = 0.7f
+                val sx0 = pivotX + (mapper.worldToScreenX(-halfLen) - ox) * scale
+                val sx1 = pivotX + (mapper.worldToScreenX(halfLen) - ox) * scale
+                val sy0 = pivotY + (mapper.worldToScreenY(halfH) - oy) * scale
+                val sy1 = pivotY + (mapper.worldToScreenY(-halfH) - oy) * scale
+                val pad = max(touchTolerancePx, 16f)
+                localTap.x >= min(sx0, sx1) - pad &&
+                    localTap.x <= max(sx0, sx1) + pad &&
+                    localTap.y >= min(sy0, sy1) - pad &&
+                    localTap.y <= max(sy0, sy1) + pad
+            }
+            is MathObject.MathMatrixTable -> {
+                val halfW = obj.cols.coerceIn(1, 6) * obj.cellWidth.coerceIn(0.6f, 3.0f) * 0.5f + 0.3f
+                val halfH = obj.rows.coerceIn(1, 6) * obj.cellHeight.coerceIn(0.45f, 2.0f) * 0.5f + 0.2f
+                val sx0 = pivotX + (mapper.worldToScreenX(-halfW) - ox) * scale
+                val sx1 = pivotX + (mapper.worldToScreenX(halfW) - ox) * scale
+                val sy0 = pivotY + (mapper.worldToScreenY(halfH) - oy) * scale
+                val sy1 = pivotY + (mapper.worldToScreenY(-halfH) - oy) * scale
+                val pad = max(touchTolerancePx, 16f)
+                localTap.x >= min(sx0, sx1) - pad &&
+                    localTap.x <= max(sx0, sx1) + pad &&
+                    localTap.y >= min(sy0, sy1) - pad &&
+                    localTap.y <= max(sy0, sy1) + pad
+            }
+            is MathObject.FreehandDrawing -> {
+                if (obj.strokes.isEmpty()) return false
+                var minSx = Float.POSITIVE_INFINITY
+                var minSy = Float.POSITIVE_INFINITY
+                var maxSx = Float.NEGATIVE_INFINITY
+                var maxSy = Float.NEGATIVE_INFINITY
+                for (stroke in obj.strokes) {
+                    val pts = stroke.points
+                    var idx = 0
+                    while (idx + 1 < pts.size) {
+                        val sx = pivotX + (mapper.worldToScreenX(pts[idx]) - ox) * scale
+                        val sy = pivotY + (mapper.worldToScreenY(pts[idx + 1]) - oy) * scale
+                        if (sx < minSx) minSx = sx
+                        if (sy < minSy) minSy = sy
+                        if (sx > maxSx) maxSx = sx
+                        if (sy > maxSy) maxSy = sy
+                        idx += 2
+                    }
+                }
+                if (!minSx.isFinite()) return false
+                val pad = max(touchTolerancePx, mapper.pxAt1080p(28f))
+                localTap.x >= minSx - pad &&
+                    localTap.x <= maxSx + pad &&
+                    localTap.y >= minSy - pad &&
+                    localTap.y <= maxSy + pad
+            }
+            is MathObject.Solid3D -> {
+                val boundR = max(obj.radius, obj.height * 0.5f)
+                val sx0 = pivotX + (mapper.worldToScreenX(-boundR) - ox) * scale
+                val sx1 = pivotX + (mapper.worldToScreenX(boundR) - ox) * scale
+                val sy0 = pivotY + (mapper.worldToScreenY(boundR) - oy) * scale
+                val sy1 = pivotY + (mapper.worldToScreenY(-boundR) - oy) * scale
+                val pad = max(touchTolerancePx, 18f)
+                localTap.x >= min(sx0, sx1) - pad &&
+                    localTap.x <= max(sx0, sx1) + pad &&
+                    localTap.y >= min(sy0, sy1) - pad &&
+                    localTap.y <= max(sy0, sy1) + pad
+            }
             else -> {
                 val rect = computeClipScreenRect(
                     clip = clip,
@@ -598,10 +1014,12 @@ object CanvasHitTester {
         tapX: Float,
         tapY: Float,
         clip: MathClip,
+        clipMap: Map<String, MathClip>,
         project: MathProject,
         timeSec: Float,
         clipLocalTime: Float,
         transform: EvaluatedTransform,
+        resolvedZ: Float,
         mapper: WorldCoordinateMapper,
         latexBitmapCache: LatexBitmapCache,
         expressionCache: ExpressionCache,
@@ -616,8 +1034,8 @@ object CanvasHitTester {
                 val ex = resolveExpr(expressionCache, obj.endXExpr, obj.endX, timeSec, params)
                 val ey = resolveExpr(expressionCache, obj.endYExpr, obj.endY, timeSec, params)
                 val ez = resolveExpr(expressionCache, obj.endZExpr, obj.endZ, timeSec, params)
-                val p0 = projectClipPoint3D(mapper, sx, sy, sz, transform, clip.z)
-                val p1 = projectClipPoint3D(mapper, ex, ey, ez, transform, clip.z)
+                val p0 = projectClipPoint3D(mapper, sx, sy, sz, transform, resolvedZ)
+                val p1 = projectClipPoint3D(mapper, ex, ey, ez, transform, resolvedZ)
                 if (!p0.isVisible || !p1.isVisible) return false
                 distanceToSegment(tapX, tapY, p0.screenX, p0.screenY, p1.screenX, p1.screenY) <= max(touchTolerancePx, 30f)
             }
@@ -642,7 +1060,7 @@ object CanvasHitTester {
                         hasPrev = false
                         continue
                     }
-                    val pt = projectClipPoint3D(mapper, wx, wy, 0f, transform, clip.z)
+                    val pt = projectClipPoint3D(mapper, wx, wy, 0f, transform, resolvedZ)
                     if (!pt.isVisible) {
                         hasPrev = false
                         continue
@@ -661,6 +1079,129 @@ object CanvasHitTester {
                 }
                 false
             }
+            is MathObject.ParametricCurve -> {
+                val t = timeSec.toDouble()
+                val uMin = expressionCache.evaluateParametric(obj.uMinExpr, u = 0.0, t = t, params = params)
+                    ?.takeIf { it.isFinite() } ?: 0.0
+                val uMax = expressionCache.evaluateParametric(obj.uMaxExpr, u = 0.0, t = t, params = params)
+                    ?.takeIf { it.isFinite() } ?: (2.0 * kotlin.math.PI)
+                val steps = 64
+                var prevX = 0f
+                var prevY = 0f
+                var hasPrev = false
+                for (i in 0..steps) {
+                    val u = uMin + (uMax - uMin) * (i.toDouble() / steps)
+                    val wx = expressionCache.evaluateParametric(obj.xExpr, u = u, t = t, params = params)?.toFloat()
+                    val wy = expressionCache.evaluateParametric(obj.yExpr, u = u, t = t, params = params)?.toFloat()
+                    val wz = if (obj.zExpr.isBlank()) {
+                        0f
+                    } else {
+                        expressionCache.evaluateParametric(obj.zExpr, u = u, t = t, params = params)?.toFloat() ?: 0f
+                    }
+                    if (wx == null || wy == null || !wx.isFinite() || !wy.isFinite() || !wz.isFinite() ||
+                        abs(wx) > 50f || abs(wy) > 50f || abs(wz) > 50f
+                    ) {
+                        hasPrev = false
+                        continue
+                    }
+                    val pt = projectClipPoint3D(mapper, wx, wy, wz, transform, resolvedZ)
+                    if (!pt.isVisible) {
+                        hasPrev = false
+                        continue
+                    }
+                    if (hasPrev) {
+                        if (distanceToSegment(tapX, tapY, prevX, prevY, pt.screenX, pt.screenY) <= touchTolerancePx) {
+                            return true
+                        }
+                    } else if (hypot(tapX - pt.screenX, tapY - pt.screenY) <= touchTolerancePx) {
+                        return true
+                    }
+                    prevX = pt.screenX
+                    prevY = pt.screenY
+                    hasPrev = true
+                }
+                false
+            }
+            is MathObject.NumberLine -> {
+                val halfLen = obj.visualLength.coerceIn(2f, 18f) * 0.5f
+                val halfH = 0.7f
+                isPointInConvexQuad(
+                    tapX,
+                    tapY,
+                    projectClipPoint3D(mapper, -halfLen, -halfH, 0f, transform, resolvedZ),
+                    projectClipPoint3D(mapper, halfLen, -halfH, 0f, transform, resolvedZ),
+                    projectClipPoint3D(mapper, halfLen, halfH, 0f, transform, resolvedZ),
+                    projectClipPoint3D(mapper, -halfLen, halfH, 0f, transform, resolvedZ)
+                )
+            }
+            is MathObject.MathMatrixTable -> {
+                val halfW = obj.cols.coerceIn(1, 6) * obj.cellWidth.coerceIn(0.6f, 3.0f) * 0.5f + 0.3f
+                val halfH = obj.rows.coerceIn(1, 6) * obj.cellHeight.coerceIn(0.45f, 2.0f) * 0.5f + 0.2f
+                isPointInConvexQuad(
+                    tapX,
+                    tapY,
+                    projectClipPoint3D(mapper, -halfW, -halfH, 0f, transform, resolvedZ),
+                    projectClipPoint3D(mapper, halfW, -halfH, 0f, transform, resolvedZ),
+                    projectClipPoint3D(mapper, halfW, halfH, 0f, transform, resolvedZ),
+                    projectClipPoint3D(mapper, -halfW, halfH, 0f, transform, resolvedZ)
+                )
+            }
+            is MathObject.FreehandDrawing -> {
+                if (obj.strokes.isEmpty()) return false
+                var minSx = Float.POSITIVE_INFINITY
+                var minSy = Float.POSITIVE_INFINITY
+                var maxSx = Float.NEGATIVE_INFINITY
+                var maxSy = Float.NEGATIVE_INFINITY
+                for (stroke in obj.strokes) {
+                    val pts = stroke.points
+                    var idx = 0
+                    while (idx + 1 < pts.size) {
+                        val p = projectClipPoint3D(mapper, pts[idx], pts[idx + 1], 0f, transform, resolvedZ)
+                        if (p.isVisible) {
+                            if (p.screenX < minSx) minSx = p.screenX
+                            if (p.screenY < minSy) minSy = p.screenY
+                            if (p.screenX > maxSx) maxSx = p.screenX
+                            if (p.screenY > maxSy) maxSy = p.screenY
+                        }
+                        idx += 2
+                    }
+                }
+                if (!minSx.isFinite()) return false
+                val pad = max(touchTolerancePx, mapper.pxAt1080p(28f))
+                tapX >= minSx - pad &&
+                    tapX <= maxSx + pad &&
+                    tapY >= minSy - pad &&
+                    tapY <= maxSy + pad
+            }
+            is MathObject.Solid3D -> {
+                val boundR = max(obj.radius, obj.height * 0.5f)
+                var minSx = Float.POSITIVE_INFINITY
+                var minSy = Float.POSITIVE_INFINITY
+                var maxSx = Float.NEGATIVE_INFINITY
+                var maxSy = Float.NEGATIVE_INFINITY
+                val pts = arrayOf(
+                    projectClipPoint3D(mapper, -boundR, 0f, 0f, transform, resolvedZ),
+                    projectClipPoint3D(mapper, boundR, 0f, 0f, transform, resolvedZ),
+                    projectClipPoint3D(mapper, 0f, -boundR, 0f, transform, resolvedZ),
+                    projectClipPoint3D(mapper, 0f, boundR, 0f, transform, resolvedZ),
+                    projectClipPoint3D(mapper, 0f, 0f, -boundR, transform, resolvedZ),
+                    projectClipPoint3D(mapper, 0f, 0f, boundR, transform, resolvedZ)
+                )
+                for (p in pts) {
+                    if (p.isVisible) {
+                        if (p.screenX < minSx) minSx = p.screenX
+                        if (p.screenY < minSy) minSy = p.screenY
+                        if (p.screenX > maxSx) maxSx = p.screenX
+                        if (p.screenY > maxSy) maxSy = p.screenY
+                    }
+                }
+                if (!minSx.isFinite()) return false
+                val pad = max(touchTolerancePx, 18f)
+                tapX >= minSx - pad &&
+                    tapX <= maxSx + pad &&
+                    tapY >= minSy - pad &&
+                    tapY <= maxSy + pad
+            }
             else -> {
                 val rect = computeClipScreenRect3D(
                     clip = clip,
@@ -668,6 +1209,8 @@ object CanvasHitTester {
                     timeSec = timeSec,
                     clipLocalTime = clipLocalTime,
                     transform = transform,
+                    resolvedZ = resolvedZ,
+                    clipMap = clipMap,
                     latexBitmapCache = latexBitmapCache,
                     project = project,
                     expressionCache = expressionCache,
@@ -689,21 +1232,22 @@ object CanvasHitTester {
         tapX: Float,
         tapY: Float,
         clip: MathClip,
+        clipMap: Map<String, MathClip>,
         timeSec: Float,
         mapper: WorldCoordinateMapper,
         ox: Float,
         oy: Float,
         axisTolerancePx: Float
     ): Boolean {
-        val clipLocalTime = (timeSec - clip.startTimeSec).coerceAtLeast(0f)
-        val transform = KeyframeEvaluator.evaluateClipTransform(clip, clipLocalTime)
+        val resolved = HierarchyResolver.resolveWorldTransform(clip, clipMap, timeSec)
+        val transform = resolved.toEvaluatedTransform()
         if (mapper.is3DMode) {
-            val px0 = projectClipPoint3D(mapper, -6f, 0f, 0f, transform, clip.z)
-            val px1 = projectClipPoint3D(mapper, 6f, 0f, 0f, transform, clip.z)
-            val py0 = projectClipPoint3D(mapper, 0f, -6f, 0f, transform, clip.z)
-            val py1 = projectClipPoint3D(mapper, 0f, 6f, 0f, transform, clip.z)
-            val pz0 = projectClipPoint3D(mapper, 0f, 0f, -3.5f, transform, clip.z)
-            val pz1 = projectClipPoint3D(mapper, 0f, 0f, 3.5f, transform, clip.z)
+            val px0 = projectClipPoint3D(mapper, -6f, 0f, 0f, transform, resolved.z)
+            val px1 = projectClipPoint3D(mapper, 6f, 0f, 0f, transform, resolved.z)
+            val py0 = projectClipPoint3D(mapper, 0f, -6f, 0f, transform, resolved.z)
+            val py1 = projectClipPoint3D(mapper, 0f, 6f, 0f, transform, resolved.z)
+            val pz0 = projectClipPoint3D(mapper, 0f, 0f, -3.5f, transform, resolved.z)
+            val pz1 = projectClipPoint3D(mapper, 0f, 0f, 3.5f, transform, resolved.z)
             val nearX = px0.isVisible && px1.isVisible &&
                 distanceToSegment(tapX, tapY, px0.screenX, px0.screenY, px1.screenX, px1.screenY) <= axisTolerancePx
             val nearY = py0.isVisible && py1.isVisible &&
@@ -728,6 +1272,8 @@ object CanvasHitTester {
         timeSec: Float,
         clipLocalTime: Float,
         transform: EvaluatedTransform,
+        resolvedZ: Float,
+        clipMap: Map<String, MathClip>,
         latexBitmapCache: LatexBitmapCache,
         project: MathProject?,
         expressionCache: ExpressionCache?,
@@ -740,7 +1286,7 @@ object CanvasHitTester {
         var maxSy = Float.NEGATIVE_INFINITY
 
         fun includePoint(lx: Float, ly: Float, lz: Float) {
-            val pt = projectClipPoint3D(mapper, lx, ly, lz, transform, clip.z)
+            val pt = projectClipPoint3D(mapper, lx, ly, lz, transform, resolvedZ)
             if (pt.isVisible) {
                 minSx = min(minSx, pt.screenX)
                 maxSx = max(maxSx, pt.screenX)
@@ -752,7 +1298,7 @@ object CanvasHitTester {
         val pad = mapper.pxAt1080p(10f).coerceAtLeast(8f)
         when (val obj = clip.mathObject) {
             is MathObject.LatexEquation -> {
-                val pt = projectClipPoint3D(mapper, obj.x, obj.y, 0f, transform, clip.z)
+                val pt = projectClipPoint3D(mapper, obj.x, obj.y, 0f, transform, resolvedZ)
                 val activeLatex = resolveLatexForTime(obj, clipLocalTime, params)
                 val scale3D = (transform.scale * pt.scaleFactor).coerceIn(0.25f, 4f)
                 val scaledFontPx = mapper.pxAt1080p(obj.fontSizePx) * scale3D
@@ -762,7 +1308,7 @@ object CanvasHitTester {
                 return RectF(pt.screenX - hw, pt.screenY - hh, pt.screenX + hw, pt.screenY + hh)
             }
             is MathObject.PlainText -> {
-                val pt = projectClipPoint3D(mapper, obj.x, obj.y, 0f, transform, clip.z)
+                val pt = projectClipPoint3D(mapper, obj.x, obj.y, 0f, transform, resolvedZ)
                 val scale3D = (transform.scale * pt.scaleFactor).coerceIn(0.25f, 4f)
                 val (hwText, hhText) = measurePlainTextHalfSize(obj, clipLocalTime, mapper, params, scale3D)
                 val hw = hwText + pad
@@ -860,10 +1406,128 @@ object CanvasHitTester {
                 includePoint(0f, 0f, 3f)
                 includePoint(0f, 0f, -3f)
             }
+            is MathObject.DynamicalSystem -> {
+                val anchor = projectClipPoint3D(mapper, 0f, 0f, 0f, transform, resolvedZ)
+                val cx = if (anchor.isVisible) anchor.screenX else mapper.width * 0.5f
+                val cy = if (anchor.isVisible) anchor.screenY else mapper.height * 0.5f
+                val r = max(96f, minTouchPadPx)
+                return RectF(cx - r, cy - r, cx + r, cy + r)
+            }
+            is MathObject.VectorField -> {
+                includePoint(obj.xMin, obj.yMin, 0f)
+                includePoint(obj.xMin, obj.yMax, 0f)
+                includePoint(obj.xMax, obj.yMin, 0f)
+                includePoint(obj.xMax, obj.yMax, 0f)
+            }
+            is MathObject.WaveInterferenceField -> {
+                includePoint(obj.barrierX, WaveInterferenceRenderer.WORLD_Y_MIN, 0f)
+                includePoint(obj.barrierX, WaveInterferenceRenderer.WORLD_Y_MAX, 0f)
+                includePoint(obj.screenX + 1.5f, WaveInterferenceRenderer.WORLD_Y_MIN, 0f)
+                includePoint(obj.screenX + 1.5f, WaveInterferenceRenderer.WORLD_Y_MAX, 0f)
+            }
+            is MathObject.SmartConnector -> {
+                val (p1World, p2World) = resolveConnectorEndpoints(
+                    connector = obj,
+                    worldZ = resolvedZ,
+                    clipMap = clipMap,
+                    timeSec = timeSec,
+                    expressionCache = expressionCache,
+                    params = params
+                )
+                val p1 = mapper.project3D(p1World.first, p1World.second, p1World.third)
+                val p2 = mapper.project3D(p2World.first, p2World.second, p2World.third)
+                val cPad = max(pad, minTouchPadPx * 0.45f)
+                if (p1.isVisible && p2.isVisible) {
+                    return RectF(
+                        min(p1.screenX, p2.screenX) - cPad,
+                        min(p1.screenY, p2.screenY) - cPad,
+                        max(p1.screenX, p2.screenX) + cPad,
+                        max(p1.screenY, p2.screenY) + cPad
+                    )
+                }
+            }
+            is MathObject.ParametricCurve -> {
+                val cache = expressionCache ?: ExpressionCache()
+                val t = timeSec.toDouble()
+                val uMin = cache.evaluateParametric(obj.uMinExpr, u = 0.0, t = t, params = params)
+                    ?.takeIf { it.isFinite() } ?: 0.0
+                val uMax = cache.evaluateParametric(obj.uMaxExpr, u = 0.0, t = t, params = params)
+                    ?.takeIf { it.isFinite() } ?: (2.0 * kotlin.math.PI)
+                val steps = 32
+                for (i in 0..steps) {
+                    val u = uMin + (uMax - uMin) * (i.toDouble() / steps)
+                    val wx = cache.evaluateParametric(obj.xExpr, u = u, t = t, params = params)?.toFloat() ?: continue
+                    val wy = cache.evaluateParametric(obj.yExpr, u = u, t = t, params = params)?.toFloat() ?: continue
+                    val wz = if (obj.zExpr.isBlank()) {
+                        0f
+                    } else {
+                        cache.evaluateParametric(obj.zExpr, u = u, t = t, params = params)?.toFloat() ?: 0f
+                    }
+                    if (wx.isFinite() && wy.isFinite() && wz.isFinite() &&
+                        abs(wx) <= 50f && abs(wy) <= 50f && abs(wz) <= 50f
+                    ) {
+                        includePoint(wx, wy, wz)
+                    }
+                }
+            }
+            is MathObject.AngleArc -> {
+                val resolved = ResolvedWorldTransform(
+                    x = transform.x,
+                    y = transform.y,
+                    z = resolvedZ,
+                    scale = transform.scale,
+                    rotationDeg = transform.rotationDeg
+                )
+                return computeAngleArcWorldRect(
+                    arc = obj,
+                    resolved = resolved,
+                    mapper = mapper,
+                    clipMap = clipMap,
+                    timeSec = timeSec,
+                    expressionCache = expressionCache,
+                    params = params,
+                    pad = max(pad, minTouchPadPx * 0.45f)
+                )
+            }
+            is MathObject.NumberLine -> {
+                val halfLen = obj.visualLength.coerceIn(2f, 18f) * 0.5f
+                val halfH = 0.7f
+                includePoint(-halfLen, -halfH, 0f)
+                includePoint(halfLen, -halfH, 0f)
+                includePoint(halfLen, halfH, 0f)
+                includePoint(-halfLen, halfH, 0f)
+            }
+            is MathObject.MathMatrixTable -> {
+                val halfW = obj.cols.coerceIn(1, 6) * obj.cellWidth.coerceIn(0.6f, 3.0f) * 0.5f + 0.3f
+                val halfH = obj.rows.coerceIn(1, 6) * obj.cellHeight.coerceIn(0.45f, 2.0f) * 0.5f + 0.2f
+                includePoint(-halfW, -halfH, 0f)
+                includePoint(halfW, -halfH, 0f)
+                includePoint(halfW, halfH, 0f)
+                includePoint(-halfW, halfH, 0f)
+            }
+            is MathObject.FreehandDrawing -> {
+                for (stroke in obj.strokes) {
+                    val pts = stroke.points
+                    var idx = 0
+                    while (idx + 1 < pts.size) {
+                        includePoint(pts[idx], pts[idx + 1], 0f)
+                        idx += 2
+                    }
+                }
+            }
+            is MathObject.Solid3D -> {
+                val boundR = max(obj.radius, obj.height * 0.5f)
+                includePoint(-boundR, 0f, 0f)
+                includePoint(boundR, 0f, 0f)
+                includePoint(0f, -boundR, 0f)
+                includePoint(0f, boundR, 0f)
+                includePoint(0f, 0f, -boundR)
+                includePoint(0f, 0f, boundR)
+            }
         }
 
         if (!minSx.isFinite() || !minSy.isFinite()) {
-            val center = projectClipPoint3D(mapper, 0f, 0f, 0f, transform, clip.z)
+            val center = projectClipPoint3D(mapper, 0f, 0f, 0f, transform, resolvedZ)
             val cx = if (center.isVisible) center.screenX else mapper.width * 0.5f
             val cy = if (center.isVisible) center.screenY else mapper.height * 0.5f
             val r = minTouchPadPx.coerceAtLeast(36f)
@@ -893,6 +1557,8 @@ object CanvasHitTester {
             }
             is MathObject.FunctionGraph -> ((obj.xMin + obj.xMax) * 0.5f) to 0f
             is MathObject.Surface3D -> ((obj.xMin + obj.xMax) * 0.5f) to ((obj.yMin + obj.yMax) * 0.5f)
+            is MathObject.VectorField -> ((obj.xMin + obj.xMax) * 0.5f) to ((obj.yMin + obj.yMax) * 0.5f)
+            is MathObject.WaveInterferenceField -> ((obj.barrierX + obj.screenX + 1.5f) * 0.5f) to 0f
             else -> 0f to 0f
         }
     }
@@ -1114,6 +1780,165 @@ object CanvasHitTester {
                     (mapper.height - inset).coerceAtLeast(inset + 40f)
                 )
             }
+            is MathObject.DynamicalSystem -> {
+                val cx = mapper.worldToScreenX(0f)
+                val cy = mapper.worldToScreenY(0f)
+                val r = max(96f, minVectorTouchPadPx)
+                RectF(cx - r, cy - r, cx + r, cy + r)
+            }
+            is MathObject.VectorField -> {
+                val pad = mapper.pxAt1080p(14f).coerceAtLeast(10f)
+                val sx0 = mapper.worldToScreenX(min(obj.xMin, obj.xMax))
+                val sx1 = mapper.worldToScreenX(max(obj.xMin, obj.xMax))
+                val sy0 = mapper.worldToScreenY(max(obj.yMin, obj.yMax))
+                val sy1 = mapper.worldToScreenY(min(obj.yMin, obj.yMax))
+                RectF(
+                    min(sx0, sx1) - pad,
+                    min(sy0, sy1) - pad,
+                    max(sx0, sx1) + pad,
+                    max(sy0, sy1) + pad
+                )
+            }
+            is MathObject.WaveInterferenceField -> {
+                val pad = mapper.pxAt1080p(14f).coerceAtLeast(10f)
+                val sx0 = mapper.worldToScreenX(min(obj.barrierX, obj.screenX + 1.5f))
+                val sx1 = mapper.worldToScreenX(max(obj.barrierX, obj.screenX + 1.5f))
+                val sy0 = mapper.worldToScreenY(WaveInterferenceRenderer.WORLD_Y_MAX)
+                val sy1 = mapper.worldToScreenY(WaveInterferenceRenderer.WORLD_Y_MIN)
+                RectF(
+                    min(sx0, sx1) - pad,
+                    min(sy0, sy1) - pad,
+                    max(sx0, sx1) + pad,
+                    max(sy0, sy1) + pad
+                )
+            }
+            is MathObject.SmartConnector -> {
+                val pad = minVectorTouchPadPx * 0.45f
+                val sx0 = mapper.worldToScreenX(obj.startX)
+                val sy0 = mapper.worldToScreenY(obj.startY)
+                val sx1 = mapper.worldToScreenX(obj.endX)
+                val sy1 = mapper.worldToScreenY(obj.endY)
+                RectF(
+                    min(sx0, sx1) - pad,
+                    min(sy0, sy1) - pad,
+                    max(sx0, sx1) + pad,
+                    max(sy0, sy1) + pad
+                )
+            }
+            is MathObject.ParametricCurve -> {
+                val cache = expressionCache ?: ExpressionCache()
+                val t = timeSec.toDouble()
+                val uMin = cache.evaluateParametric(obj.uMinExpr, u = 0.0, t = t, params = params)
+                    ?.takeIf { it.isFinite() } ?: 0.0
+                val uMax = cache.evaluateParametric(obj.uMaxExpr, u = 0.0, t = t, params = params)
+                    ?.takeIf { it.isFinite() } ?: (2.0 * kotlin.math.PI)
+                val pad = mapper.pxAt1080p(14f).coerceAtLeast(10f)
+                val steps = 40
+                var minSx = Float.POSITIVE_INFINITY
+                var maxSx = Float.NEGATIVE_INFINITY
+                var minSy = Float.POSITIVE_INFINITY
+                var maxSy = Float.NEGATIVE_INFINITY
+                var count = 0
+                for (i in 0..steps) {
+                    val u = uMin + (uMax - uMin) * (i.toDouble() / steps)
+                    val wx = cache.evaluateParametric(obj.xExpr, u = u, t = t, params = params)?.toFloat() ?: continue
+                    val wy = cache.evaluateParametric(obj.yExpr, u = u, t = t, params = params)?.toFloat() ?: continue
+                    if (!wx.isFinite() || !wy.isFinite() || abs(wx) > 50f || abs(wy) > 50f) continue
+                    val sx = mapper.worldToScreenX(wx)
+                    val sy = mapper.worldToScreenY(wy)
+                    minSx = min(minSx, sx)
+                    maxSx = max(maxSx, sx)
+                    minSy = min(minSy, sy)
+                    maxSy = max(maxSy, sy)
+                    count++
+                }
+                if (count >= 2) {
+                    RectF(minSx - pad, minSy - pad, maxSx + pad, maxSy + pad)
+                } else {
+                    val cx = mapper.worldToScreenX(0f)
+                    val cy = mapper.worldToScreenY(0f)
+                    val r = mapper.worldLengthToPx(2f) + pad
+                    RectF(cx - r, cy - r, cx + r, cy + r)
+                }
+            }
+            is MathObject.AngleArc -> {
+                val pad = minVectorTouchPadPx * 0.45f
+                val r = mapper.worldLengthToPx(obj.arcRadius.coerceIn(0.15f, 4f)) + pad
+                val cx = mapper.worldToScreenX(0f)
+                val cy = mapper.worldToScreenY(0f)
+                RectF(cx - r, cy - r, cx + r, cy + r)
+            }
+            is MathObject.NumberLine -> {
+                val pad = mapper.pxAt1080p(14f).coerceAtLeast(10f)
+                val halfLen = obj.visualLength.coerceIn(2f, 18f) * 0.5f
+                val sx0 = mapper.worldToScreenX(-halfLen)
+                val sx1 = mapper.worldToScreenX(halfLen)
+                val sy0 = mapper.worldToScreenY(0.7f)
+                val sy1 = mapper.worldToScreenY(-0.7f)
+                RectF(
+                    min(sx0, sx1) - pad,
+                    min(sy0, sy1) - pad,
+                    max(sx0, sx1) + pad,
+                    max(sy0, sy1) + pad
+                )
+            }
+            is MathObject.MathMatrixTable -> {
+                val pad = mapper.pxAt1080p(14f).coerceAtLeast(10f)
+                val halfW = obj.cols.coerceIn(1, 6) * obj.cellWidth.coerceIn(0.6f, 3.0f) * 0.5f + 0.3f
+                val halfH = obj.rows.coerceIn(1, 6) * obj.cellHeight.coerceIn(0.45f, 2.0f) * 0.5f + 0.2f
+                val sx0 = mapper.worldToScreenX(-halfW)
+                val sx1 = mapper.worldToScreenX(halfW)
+                val sy0 = mapper.worldToScreenY(halfH)
+                val sy1 = mapper.worldToScreenY(-halfH)
+                RectF(
+                    min(sx0, sx1) - pad,
+                    min(sy0, sy1) - pad,
+                    max(sx0, sx1) + pad,
+                    max(sy0, sy1) + pad
+                )
+            }
+            is MathObject.FreehandDrawing -> {
+                val pad = max(mapper.pxAt1080p(18f), minVectorTouchPadPx * 0.45f)
+                var minSx = Float.POSITIVE_INFINITY
+                var maxSx = Float.NEGATIVE_INFINITY
+                var minSy = Float.POSITIVE_INFINITY
+                var maxSy = Float.NEGATIVE_INFINITY
+                for (stroke in obj.strokes) {
+                    val pts = stroke.points
+                    var idx = 0
+                    while (idx + 1 < pts.size) {
+                        val sx = mapper.worldToScreenX(pts[idx])
+                        val sy = mapper.worldToScreenY(pts[idx + 1])
+                        minSx = min(minSx, sx)
+                        maxSx = max(maxSx, sx)
+                        minSy = min(minSy, sy)
+                        maxSy = max(maxSy, sy)
+                        idx += 2
+                    }
+                }
+                if (minSx.isFinite() && minSy.isFinite()) {
+                    RectF(minSx - pad, minSy - pad, maxSx + pad, maxSy + pad)
+                } else {
+                    val cx = mapper.worldToScreenX(0f)
+                    val cy = mapper.worldToScreenY(0f)
+                    val r = mapper.worldLengthToPx(1.0f) + pad
+                    RectF(cx - r, cy - r, cx + r, cy + r)
+                }
+            }
+            is MathObject.Solid3D -> {
+                val pad = mapper.pxAt1080p(18f).coerceAtLeast(12f)
+                val boundR = max(obj.radius, obj.height * 0.5f)
+                val sx0 = mapper.worldToScreenX(-boundR)
+                val sx1 = mapper.worldToScreenX(boundR)
+                val sy0 = mapper.worldToScreenY(boundR)
+                val sy1 = mapper.worldToScreenY(-boundR)
+                RectF(
+                    min(sx0, sx1) - pad,
+                    min(sy0, sy1) - pad,
+                    max(sx0, sx1) + pad,
+                    max(sy0, sy1) + pad
+                )
+            }
         }
     }
 
@@ -1319,5 +2144,25 @@ object CanvasHitTester {
         if (lenSq < 1e-6f) return hypot(px - x1, py - y1)
         val t = (((px - x1) * dx + (py - y1) * dy) / lenSq).coerceIn(0f, 1f)
         return hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+    }
+
+    private fun isPointInConvexQuad(
+        px: Float,
+        py: Float,
+        a: ProjectedPoint,
+        b: ProjectedPoint,
+        c: ProjectedPoint,
+        d: ProjectedPoint
+    ): Boolean {
+        if (!a.isVisible || !b.isVisible || !c.isVisible || !d.isVisible) return false
+        fun cross(o: ProjectedPoint, u: ProjectedPoint): Float =
+            (u.screenX - o.screenX) * (py - o.screenY) - (u.screenY - o.screenY) * (px - o.screenX)
+        val d1 = cross(a, b)
+        val d2 = cross(b, c)
+        val d3 = cross(c, d)
+        val d4 = cross(d, a)
+        val hasNeg = (d1 < 0f) || (d2 < 0f) || (d3 < 0f) || (d4 < 0f)
+        val hasPos = (d1 > 0f) || (d2 > 0f) || (d3 > 0f) || (d4 > 0f)
+        return !(hasNeg && hasPos)
     }
 }

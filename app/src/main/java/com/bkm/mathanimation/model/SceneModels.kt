@@ -175,7 +175,15 @@ data class MathClip(
     val color: Int = MathPalette.BLUE_INT,
     val strokeWidthPx: Float = 4f,
     val keyframes: List<TransformKeyframe> = emptyList(),
-    val mathObject: MathObject
+    val mathObject: MathObject,
+    val parentClipId: String = "",
+    val isLocked: Boolean = false,
+    val isVisible: Boolean = true,
+    val zOrder: Int = 0,
+    val followPathClipId: String = "",
+    val pathProgressExpr: String = "",
+    val pathEasing: EasingType = EasingType.SMOOTH,
+    val alignToPathTangent: Boolean = false
 ) {
     val startSec: Float
         get() = startTimeSec
@@ -246,6 +254,50 @@ data class TextMorphStage(
 )
 
 @Serializable
+enum class NumberLineUnitFormat {
+    INTEGER,
+    DECIMAL,
+    PI_MULTIPLES
+}
+
+@Serializable
+data class NumberLinePointer(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val valueExpr: String = "0",
+    val label: String = "",
+    val colorHex: Long = 0xFFFFFF00,
+    val showValueBadge: Boolean = true,
+    val showAbove: Boolean = true
+)
+
+@Serializable
+data class NumberLineInterval(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val startExpr: String = "-2",
+    val endExpr: String = "2",
+    val includeStart: Boolean = true,
+    val includeEnd: Boolean = false,
+    val colorHex: Long = 0xFF83C167,
+    val label: String = ""
+)
+
+@Serializable
+enum class MatrixBracketStyle {
+    SQUARE,
+    ROUND,
+    DETERMINANT,
+    TABLE
+}
+
+@Serializable
+enum class MatrixRevealMode(val label: String) {
+    ALL_AT_ONCE("All"),
+    ROW_BY_ROW("By Row"),
+    COL_BY_COL("By Col"),
+    CELL_BY_CELL("By Cell")
+}
+
+@Serializable
 enum class DerivativeMode {
     TANGENT,
     SECANT
@@ -257,6 +309,52 @@ enum class IntegralStyle {
     RIEMANN_RIGHT,
     RIEMANN_MIDPOINT,
     SMOOTH_AREA
+}
+
+@Serializable
+enum class ConnectorStyle(val label: String) {
+    ARROW("Arrow"),
+    DOUBLE_ARROW("Double"),
+    DASHED_LINE("Dashed"),
+    SPRING("Spring"),
+    CURLY_BRACE("Brace")
+}
+
+@Serializable
+enum class InkBrushStyle {
+    SMOOTH_INK,
+    CHALK,
+    HIGHLIGHTER
+}
+
+@Serializable
+enum class DrawToolMode {
+    FREEHAND,
+    STRAIGHT_LINE,
+    ARROW,
+    ERASER
+}
+
+@Serializable
+data class InkStroke(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val points: List<Float> = emptyList(),
+    val colorHex: Long = 0xFFFFFF00L,
+    val widthScale: Float = 1.0f,
+    val brushStyle: InkBrushStyle = InkBrushStyle.SMOOTH_INK,
+    val hasArrowHead: Boolean = false
+)
+
+@Serializable
+enum class Solid3DType(val label: String) {
+    CUBE("Cube"),
+    SPHERE("Sphere"),
+    DIAMOND("Diamond"),
+    PYRAMID("Pyramid"),
+    CONE("Cone"),
+    CYLINDER("Cylinder"),
+    PRISM("Prism"),
+    TORUS("Torus")
 }
 
 @Serializable
@@ -398,5 +496,165 @@ sealed class MathObject {
         val endColorHex: Long = 0xFFFC6255,
         val fillAlpha: Float = 0.78f,
         val showWireframe: Boolean = true
+    ) : MathObject()
+
+    @Serializable
+    @SerialName("dynamical_system")
+    data class DynamicalSystem(
+        val dxDtExpr: String = "10 * (y - x)",
+        val dyDtExpr: String = "x * (28 - z) - y",
+        val dzDtExpr: String = "x * y - (8/3) * z",
+        val x0: Float = 0.1f,
+        val y0: Float = 0f,
+        val z0: Float = 0f,
+        val scaleFactor: Float = 0.12f,
+        val timeScale: Float = 1.5f,
+        val dt: Float = 0.01f,
+        val maxTrailPoints: Int = 1800,
+        val showParticle: Boolean = true,
+        val showVelocityVector: Boolean = false,
+        val endColorHex: Long = 0xFFFC6255
+    ) : MathObject()
+
+    @Serializable
+    @SerialName("vector_field")
+    data class VectorField(
+        val fxExpr: String = "-y",
+        val fyExpr: String = "x",
+        val xMin: Float = -5f,
+        val xMax: Float = 5f,
+        val yMin: Float = -3.5f,
+        val yMax: Float = 3.5f,
+        val gridSpacing: Float = 0.9f,
+        val maxArrowLength: Float = 0.65f,
+        val showArrows: Boolean = true,
+        val showStreamlines: Boolean = true,
+        val particleCount: Int = 36,
+        val flowSpeed: Float = 0.8f,
+        val colorByMagnitude: Boolean = true
+    ) : MathObject()
+
+    @Serializable
+    @SerialName("wave_interference_field")
+    data class WaveInterferenceField(
+        val slitCount: Int = 2,
+        val slitSeparationExpr: String = "1.8",
+        val wavelengthExpr: String = "0.75",
+        val waveSpeed: Float = 2.5f,
+        val barrierX: Float = -3.2f,
+        val screenX: Float = 3.8f,
+        val showBarrier: Boolean = true,
+        val showDetectorScreen: Boolean = true,
+        val positiveColorHex: Long = 0xFF58C4DD,
+        val negativeColorHex: Long = 0xFF1A2A4A
+    ) : MathObject()
+
+    @Serializable
+    @SerialName("smart_connector")
+    data class SmartConnector(
+        val fromClipId: String = "",
+        val toClipId: String = "",
+        val startX: Float = -2f,
+        val startY: Float = 0f,
+        val endX: Float = 2f,
+        val endY: Float = 0f,
+        val style: ConnectorStyle = ConnectorStyle.ARROW,
+        val endPadding: Float = 0.25f,
+        val coilCount: Int = 8,
+        val coilAmplitude: Float = 0.22f,
+        val labelText: String = "",
+        val showLiveDistance: Boolean = false,
+        val strokeWidthPx: Float = 4f
+    ) : MathObject()
+
+    @Serializable
+    @SerialName("parametric_curve")
+    data class ParametricCurve(
+        val xExpr: String = "2.2 * cos(u)",
+        val yExpr: String = "2.2 * sin(u)",
+        val zExpr: String = "0",
+        val uMinExpr: String = "0",
+        val uMaxExpr: String = "6.2832",
+        val samples: Int = 200,
+        val endColorHex: Long = 0xFF83C167,
+        val showTracingDot: Boolean = false,
+        val strokeWidthPx: Float = 5f
+    ) : MathObject()
+
+    @Serializable
+    @SerialName("angle_arc")
+    data class AngleArc(
+        val vectorAClipId: String = "",
+        val vectorBClipId: String = "",
+        val angleADeg: Float = 0f,
+        val angleBDeg: Float = 45f,
+        val arcRadius: Float = 0.75f,
+        val useReflexAngle: Boolean = false,
+        val showRightAngleBox: Boolean = true,
+        val showLabel: Boolean = true,
+        val useRadians: Boolean = false,
+        val customLabel: String = "",
+        val fillAlpha: Float = 0.22f,
+        val strokeWidthPx: Float = 4f
+    ) : MathObject()
+
+    @Serializable
+    @SerialName("number_line")
+    data class NumberLine(
+        val minVal: Float = -5f,
+        val maxVal: Float = 5f,
+        val tickStep: Float = 1f,
+        val minorSubdivisions: Int = 2,
+        val visualLength: Float = 9.0f,
+        val showArrows: Boolean = true,
+        val showLabels: Boolean = true,
+        val unitFormat: NumberLineUnitFormat = NumberLineUnitFormat.INTEGER,
+        val pointers: List<NumberLinePointer> = emptyList(),
+        val intervals: List<NumberLineInterval> = emptyList()
+    ) : MathObject()
+
+    @Serializable
+    @SerialName("math_matrix_table")
+    data class MathMatrixTable(
+        val rows: Int = 2,
+        val cols: Int = 2,
+        val cells: List<String> = listOf("1", "0", "0", "1"),
+        val bracketStyle: MatrixBracketStyle = MatrixBracketStyle.SQUARE,
+        val revealMode: MatrixRevealMode = MatrixRevealMode.ROW_BY_ROW,
+        val highlightedRows: List<Int> = emptyList(),
+        val highlightedCols: List<Int> = emptyList(),
+        val highlightColorHex: Long = 0xFF58C4DD,
+        val highlightAlpha: Float = 0.28f,
+        val showHeaderRow: Boolean = false,
+        val colorBasisColumns: Boolean = false,
+        val cellWidth: Float = 1.25f,
+        val cellHeight: Float = 0.85f,
+        val fontSizeSp: Float = 40f
+    ) : MathObject()
+
+    @Serializable
+    @SerialName("freehand_drawing")
+    data class FreehandDrawing(
+        val strokes: List<InkStroke> = emptyList(),
+        val sequentialReplay: Boolean = true,
+        val smoothingStrength: Float = 0.6f
+    ) : MathObject()
+
+    @Serializable
+    @SerialName("solid_3d")
+    data class Solid3D(
+        val solidType: Solid3DType = Solid3DType.CUBE,
+        val radius: Float = 1.35f,
+        val height: Float = 2.0f,
+        val secondaryParam: Float = 0.45f,
+        val segments: Int = 16,
+        val rotXDeg: Float = 0f,
+        val rotYDeg: Float = 0f,
+        val rotZDeg: Float = 0f,
+        val autoSpinSpeedDeg: Float = 25f,
+        val fillAlpha: Float = 0.85f,
+        val showWireframe: Boolean = true,
+        val wireframeColorHex: Long = 0xFFFFFFFFL,
+        val enableLighting: Boolean = true
     ) : MathObject()
 }

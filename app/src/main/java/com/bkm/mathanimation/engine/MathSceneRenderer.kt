@@ -13,11 +13,16 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import com.bkm.mathanimation.model.AnimationType
+import com.bkm.mathanimation.model.ConnectorStyle
 import com.bkm.mathanimation.model.DerivativeMode
+import com.bkm.mathanimation.model.InkBrushStyle
+import com.bkm.mathanimation.model.InkStroke
 import com.bkm.mathanimation.model.IntegralStyle
 import com.bkm.mathanimation.model.MathClip
 import com.bkm.mathanimation.model.MathObject
 import com.bkm.mathanimation.model.MathProject
+import com.bkm.mathanimation.model.MatrixBracketStyle
+import com.bkm.mathanimation.model.MatrixRevealMode
 import com.bkm.mathanimation.model.ShapeCutMode
 import com.bkm.mathanimation.model.ShapeMorphStage
 import com.bkm.mathanimation.model.ShapeType
@@ -35,8 +40,11 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tanh
 
 class MathSceneRenderer(
     private val latexCache: LatexBitmapCache = LatexBitmapCache(),
@@ -113,6 +121,63 @@ class MathSceneRenderer(
     private var quadOrder = IntArray(0)
     private val quadWirePts = FloatArray(16)
 
+    // Physics & Simulation renderers/buffers (zero per-frame GC)
+    private val waveInterferenceRenderer = WaveInterferenceRenderer()
+    private val bitmapFilterPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val simStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val simFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val simPath = Path()
+    private val streamlineBuffer = FloatArray((VectorFieldEngine.STREAMLINE_STEPS + 1) * 2)
+    private val fieldScratch = DoubleArray(2)
+
+    // Reusable buffers for FreehandDrawing & Solid3D (zero per-frame allocations)
+    private var inkPtCap = 0
+    private var inkScreenX = FloatArray(0)
+    private var inkScreenY = FloatArray(0)
+
+    private data class RenderFace3D(
+        val indices: IntArray,
+        val avgDepth: Float,
+        val shade: Float
+    )
+
+    private var solidVertCap = 0
+    private var solidWorldX = FloatArray(0)
+    private var solidWorldY = FloatArray(0)
+    private var solidWorldZ = FloatArray(0)
+    private var solidProjX = FloatArray(0)
+    private var solidProjY = FloatArray(0)
+    private var solidProjDepth = FloatArray(0)
+    private var solidProjVis = BooleanArray(0)
+    private val solidVisibleFaces = ArrayList<RenderFace3D>(128)
+
+    private fun ensureInkCapacity(count: Int) {
+        if (count <= inkPtCap) return
+        val newCap = max(count, 256)
+        inkPtCap = newCap
+        inkScreenX = FloatArray(newCap)
+        inkScreenY = FloatArray(newCap)
+    }
+
+    private fun ensureSolidCapacity(vertCount: Int) {
+        if (vertCount <= solidVertCap) return
+        val newCap = max(vertCount, 256)
+        solidVertCap = newCap
+        solidWorldX = FloatArray(newCap)
+        solidWorldY = FloatArray(newCap)
+        solidWorldZ = FloatArray(newCap)
+        solidProjX = FloatArray(newCap)
+        solidProjY = FloatArray(newCap)
+        solidProjDepth = FloatArray(newCap)
+        solidProjVis = BooleanArray(newCap)
+    }
+
     fun release() {
         latexCache.clear()
         expressionCache.clear()
@@ -128,7 +193,9 @@ class MathSceneRenderer(
         project: MathProject,
         timeSec: Float,
         backgroundColorHex: Long = 0xFF000000L,
-        surface3DDetailCap: Int? = null
+        surface3DDetailCap: Int? = null,
+        draftClipId: String? = null,
+        draftStroke: InkStroke? = null
     ) {
         if (width <= 0 || height <= 0) return
 
@@ -150,22 +217,43 @@ class MathSceneRenderer(
         )
         val mapper = WorldCoordinateMapper(width, height, camera, is3DMode = project.is3DMode)
 
-        // 2. Filter active clips and render in layer/depth order
-        val activeClips = project.clips
-            .filter { timeSec >= it.startTimeSec && timeSec <= it.startTimeSec + it.durationSec }
-            .let { list ->
-                if (!project.is3DMode) list
-                else list.sortedWith(
-                    compareBy<MathClip> { if (it.mathObject is MathObject.CoordinateGrid) 0 else 1 }
-                        .thenByDescending { clip ->
-                            val localT = (timeSec - clip.startTimeSec).coerceAtLeast(0f)
-                            val tr = KeyframeEvaluator.evaluateClipTransform(clip, localT)
-                            mapper.project3D(tr.x, tr.y, clip.z).depth
-                        }
-                )
-            }
+        // 2. Filter active visible clips, resolve parent-child hierarchy, and sort by depth/zOrder
+        val clipMap = project.clips.associateBy { it.id }
+        val visibleActiveClips = project.clips.filter { clip ->
+            clip.isVisible &&
+                timeSec >= clip.startTimeSec &&
+                timeSec <= clip.startTimeSec + clip.durationSec
+        }
+        val resolvedTransforms = visibleActiveClips.associate { clip ->
+            clip.id to HierarchyResolver.resolveWorldTransform(
+                clip = clip,
+                clipMap = clipMap,
+                timeSec = timeSec,
+                t = timeSec.toDouble(),
+                params = params,
+                expressionCache = expressionCache
+            )
+        }
 
-        for (clip in activeClips) {
+        val sortedClips = if (mapper.is3DMode) {
+            visibleActiveClips.sortedWith(
+                compareBy<MathClip> { if (it.mathObject is MathObject.CoordinateGrid) 0 else 1 }
+                    .thenByDescending { clip ->
+                        val t = resolvedTransforms.getValue(clip.id)
+                        mapper.project3D(t.x, t.y, t.z).depth
+                    }
+                    .thenBy { it.zOrder }
+                    .thenBy { it.trackIndex }
+            )
+        } else {
+            visibleActiveClips.sortedWith(
+                compareBy<MathClip> { if (it.mathObject is MathObject.CoordinateGrid) 0 else 1 }
+                    .thenBy { it.zOrder }
+                    .thenBy { it.trackIndex }
+            )
+        }
+
+        for (clip in sortedClips) {
             val rawIn = if (clip.entryDurationSec <= 0f) {
                 1f
             } else {
@@ -195,11 +283,15 @@ class MathSceneRenderer(
             val popOutScale = if (clip.exitAnim == AnimationType.SCALE_POP) (1f - outP).coerceAtLeast(0.001f) else 1f
 
             val clipTimeSec = (timeSec - clip.startSec).coerceAtLeast(0f)
-            val transform = KeyframeEvaluator.evaluateClipTransform(clip, clipTimeSec)
+            val resolved = resolvedTransforms[clip.id] ?: continue
+            val transform = resolved.toEvaluatedTransform()
+            val effectiveClip = if (resolved.z != clip.z) clip.copy(z = resolved.z) else clip
             val effectiveScale = transform.scale * popInScale * popOutScale
 
+            val isWorldSpaceObject = clip.mathObject is MathObject.SmartConnector ||
+                clip.mathObject is MathObject.AngleArc
             val saveCount = canvas.save()
-            if (!mapper.is3DMode) {
+            if (!mapper.is3DMode && !isWorldSpaceObject) {
                 val pivotX = mapper.worldToScreenX(transform.x)
                 val pivotY = mapper.worldToScreenY(transform.y)
                 val translatePxX = transform.x * mapper.pixelsPerUnit
@@ -216,33 +308,132 @@ class MathSceneRenderer(
             val worldScale = if (mapper.is3DMode) effectiveScale else 1f
 
             try {
-                when (val obj = clip.mathObject) {
+                when (val obj = effectiveClip.mathObject) {
                     is MathObject.CoordinateGrid -> renderCoordinateGrid(
-                        canvas, mapper, obj, clip, inP, alpha, timeSec, params, worldTransform, worldScale
+                        canvas, mapper, obj, effectiveClip, inP, alpha, timeSec, params, worldTransform, worldScale
                     )
                     is MathObject.FunctionGraph -> renderFunctionGraph(
-                        canvas, mapper, obj, clip, inP, alpha, clipTimeSec, params, worldTransform, worldScale
+                        canvas, mapper, obj, effectiveClip, inP, alpha, clipTimeSec, params, worldTransform, worldScale
                     )
                     is MathObject.MathVector -> renderMathVector(
-                        canvas, mapper, obj, clip, inP, alpha, timeSec, params, worldTransform, worldScale
+                        canvas, mapper, obj, effectiveClip, inP, alpha, timeSec, params, worldTransform, worldScale
                     )
                     is MathObject.LatexEquation -> renderLatexEquation(
-                        canvas, mapper, obj, clip, clipTimeSec, inP, alpha, params, worldTransform, worldScale
+                        canvas, mapper, obj, effectiveClip, clipTimeSec, inP, alpha, params, worldTransform, worldScale
                     )
                     is MathObject.PlainText -> renderPlainText(
-                        canvas, mapper, obj, clip, clipTimeSec, inP, alpha, params, worldTransform, worldScale
+                        canvas, mapper, obj, effectiveClip, clipTimeSec, inP, alpha, params, worldTransform, worldScale
                     )
                     is MathObject.GeometricShape -> renderGeometricShape(
-                        canvas, mapper, obj, clip, clipTimeSec, inP, alpha, timeSec, params, worldTransform, worldScale
+                        canvas, mapper, obj, effectiveClip, clipTimeSec, inP, alpha, timeSec, params, worldTransform, worldScale
                     )
                     is MathObject.TangentSecantLine -> renderTangentSecantLine(
-                        canvas, mapper, project, obj, clip, inP, alpha, timeSec, params, worldTransform, worldScale
+                        canvas, mapper, project, obj, effectiveClip, inP, alpha, timeSec, params, worldTransform, worldScale
                     )
                     is MathObject.RiemannIntegral -> renderRiemannIntegral(
-                        canvas, mapper, project, obj, clip, inP, alpha, timeSec, params, worldTransform, worldScale
+                        canvas, mapper, project, obj, effectiveClip, inP, alpha, timeSec, params, worldTransform, worldScale
                     )
                     is MathObject.Surface3D -> renderSurface3D(
-                        canvas, mapper, obj, clip, inP, alpha, timeSec, params, transform, effectiveScale, surface3DDetailCap
+                        canvas, mapper, obj, effectiveClip, inP, alpha, timeSec, params, transform, effectiveScale, surface3DDetailCap
+                    )
+                    is MathObject.DynamicalSystem -> drawDynamicalSystem(
+                        canvas, obj, effectiveClip, clipTimeSec, (alpha * 255f).roundToInt().coerceIn(0, 255),
+                        params, mapper, worldTransform, worldScale
+                    )
+                    is MathObject.VectorField -> drawVectorField(
+                        canvas, obj, effectiveClip, clipTimeSec, (alpha * 255f).roundToInt().coerceIn(0, 255),
+                        params, mapper, worldTransform, worldScale
+                    )
+                    is MathObject.WaveInterferenceField -> drawWaveInterferenceField(
+                        canvas, obj, effectiveClip, clipTimeSec, (alpha * 255f).roundToInt().coerceIn(0, 255),
+                        params, mapper, worldTransform, worldScale, isExportMode = (surface3DDetailCap == null)
+                    )
+                    is MathObject.SmartConnector -> drawSmartConnector(
+                        canvas = canvas,
+                        clip = effectiveClip,
+                        connector = obj,
+                        worldZ = resolved.z,
+                        clipMap = clipMap,
+                        timeSec = timeSec,
+                        inP = inP,
+                        alpha = alpha,
+                        mapper = mapper,
+                        params = params
+                    )
+                    is MathObject.ParametricCurve -> renderParametricCurve(
+                        canvas = canvas,
+                        mapper = mapper,
+                        curve = obj,
+                        clip = effectiveClip,
+                        inP = inP,
+                        alpha = alpha,
+                        timeSec = timeSec,
+                        params = params,
+                        transform = worldTransform,
+                        effectiveScale = worldScale
+                    )
+                    is MathObject.AngleArc -> renderAngleArc(
+                        canvas = canvas,
+                        mapper = mapper,
+                        arc = obj,
+                        clip = effectiveClip,
+                        resolved = resolved,
+                        clipMap = clipMap,
+                        timeSec = timeSec,
+                        inP = inP,
+                        alpha = alpha,
+                        params = params
+                    )
+                    is MathObject.NumberLine -> drawNumberLine(
+                        canvas = canvas,
+                        clip = effectiveClip,
+                        nl = obj,
+                        worldTransform = worldTransform,
+                        effectiveScale = worldScale,
+                        timeSec = timeSec,
+                        inP = inP,
+                        isDrawOn = effectiveClip.entryAnim == AnimationType.DRAW_ON,
+                        alpha = alpha,
+                        mapper = mapper,
+                        params = params,
+                        canvasBackgroundHex = backgroundColorHex
+                    )
+                    is MathObject.MathMatrixTable -> drawMathMatrixTable(
+                        canvas = canvas,
+                        clip = effectiveClip,
+                        mat = obj,
+                        worldTransform = worldTransform,
+                        effectiveScale = worldScale,
+                        timeSec = timeSec,
+                        inP = inP,
+                        isDrawOn = effectiveClip.entryAnim == AnimationType.DRAW_ON,
+                        alpha = alpha,
+                        mapper = mapper,
+                        params = params
+                    )
+                    is MathObject.FreehandDrawing -> drawFreehandDrawing(
+                        canvas = canvas,
+                        clip = effectiveClip,
+                        drawing = obj,
+                        worldTransform = worldTransform,
+                        worldScale = worldScale,
+                        inP = inP,
+                        isDrawOn = effectiveClip.entryAnim == AnimationType.DRAW_ON,
+                        clipAlpha = (alpha * 255f).roundToInt().coerceIn(0, 255),
+                        mapper = mapper,
+                        draftStroke = if (effectiveClip.id == draftClipId) draftStroke else null
+                    )
+                    is MathObject.Solid3D -> drawSolid3D(
+                        canvas = canvas,
+                        clip = effectiveClip,
+                        solid = obj,
+                        worldTransform = worldTransform,
+                        worldScale = worldScale,
+                        clipLocalTimeSec = clipTimeSec,
+                        inP = inP,
+                        isDrawOn = effectiveClip.entryAnim == AnimationType.DRAW_ON,
+                        clipAlpha = (alpha * 255f).roundToInt().coerceIn(0, 255),
+                        mapper = mapper
                     )
                 }
             } finally {
@@ -1918,6 +2109,1649 @@ class MathSceneRenderer(
     }
 
     // -------------------------------------------------------------------------
+    // Physics & Simulations (DynamicalSystem, VectorField, WaveInterferenceField)
+    // -------------------------------------------------------------------------
+    private fun drawDynamicalSystem(
+        canvas: Canvas,
+        obj: MathObject.DynamicalSystem,
+        clip: MathClip,
+        clipLocalTimeSec: Float,
+        clipAlpha: Int,
+        params: Map<String, Double>,
+        mapper: WorldCoordinateMapper,
+        worldTransform: EvaluatedTransform,
+        worldScale: Float
+    ) {
+        val dt = obj.dt.coerceIn(0.002f, 0.05f)
+        val maxTrail = obj.maxTrailPoints.coerceIn(100, 4000)
+        val simTime = (clipLocalTimeSec * obj.timeScale).coerceAtLeast(0f)
+        val currentStep = (simTime / dt).toInt()
+
+        val clipDurationSec = clip.durationSec.coerceAtLeast(1f)
+        val totalSteps = max(currentStep + 1, ((clipDurationSec * obj.timeScale) / dt).toInt())
+            .coerceIn(maxTrail, 12000)
+
+        val data = OdeTrajectoryCache.getOrCompute(
+            dxDtExpr = obj.dxDtExpr,
+            dyDtExpr = obj.dyDtExpr,
+            dzDtExpr = obj.dzDtExpr,
+            x0 = obj.x0,
+            y0 = obj.y0,
+            z0 = obj.z0,
+            rawDt = dt,
+            totalSteps = totalSteps,
+            params = params
+        )
+        if (data.validPointCount < 1) return
+
+        val headIdx = currentStep.coerceIn(0, data.validPointCount - 1)
+        val startIdx = (headIdx - maxTrail).coerceAtLeast(0)
+        val drawnCount = headIdx - startIdx + 1
+
+        val scale = obj.scaleFactor
+        val startColor = clip.color
+        val endColor = obj.endColorHex.toInt()
+
+        if (drawnCount >= 2) {
+            val bands = 24
+            val stepPerBand = max(1, (drawnCount - 1) / bands)
+            simStrokePaint.strokeWidth = mapper.pxAt1080p(3.2f * (clip.strokeWidthPx / 4f).coerceIn(0.5f, 4f))
+
+            var segStart = startIdx
+            while (segStart < headIdx) {
+                val segEnd = min(headIdx, segStart + stepPerBand)
+                val frac = (segEnd - startIdx).toFloat() / max(1, headIdx - startIdx)
+                val bandColor = lerpColor(startColor, endColor, frac)
+                val fadeIn = (frac * 1.4f).coerceIn(0.25f, 1f)
+                simStrokePaint.color = bandColor
+                simStrokePaint.alpha = (clipAlpha * fadeIn).toInt()
+
+                simPath.reset()
+                var moved = false
+                for (i in segStart..segEnd) {
+                    val base = i * 3
+                    val lx = data.points[base] * scale
+                    val ly = data.points[base + 1] * scale
+                    val lz = data.points[base + 2] * scale
+                    val pt = projectWorldPoint(mapper, lx, ly, lz, worldTransform, worldScale, clip.z)
+                    if (!pt.isVisible) continue
+                    if (!moved) {
+                        simPath.moveTo(pt.screenX, pt.screenY)
+                        moved = true
+                    } else {
+                        simPath.lineTo(pt.screenX, pt.screenY)
+                    }
+                }
+                if (moved) canvas.drawPath(simPath, simStrokePaint)
+                segStart = segEnd
+            }
+        }
+
+        val hBase = headIdx * 3
+        val hx = data.points[hBase]
+        val hy = data.points[hBase + 1]
+        val hz = data.points[hBase + 2]
+        val localHx = hx * scale
+        val localHy = hy * scale
+        val localHz = hz * scale
+        val headScreen = projectWorldPoint(mapper, localHx, localHy, localHz, worldTransform, worldScale, clip.z)
+        if (!headScreen.isVisible) return
+
+        if (obj.showVelocityVector) {
+            val vel = OdeTrajectoryCache.evaluateVelocity(
+                obj.dxDtExpr, obj.dyDtExpr, obj.dzDtExpr,
+                hx.toDouble(), hy.toDouble(), hz.toDouble(),
+                (headIdx * dt).toDouble(), params
+            )
+            val vMag = sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2])
+            if (vMag > 1e-4f) {
+                val arrowWorldLen = (0.9f * tanh((vMag * 0.08f).toDouble())).toFloat().coerceAtLeast(0.25f)
+                val inv = arrowWorldLen / vMag
+                val tipScreen = projectWorldPoint(
+                    mapper,
+                    localHx + vel[0] * inv,
+                    localHy + vel[1] * inv,
+                    localHz + vel[2] * inv,
+                    worldTransform,
+                    worldScale,
+                    clip.z
+                )
+                if (tipScreen.isVisible) {
+                    drawScreenArrow(
+                        canvas,
+                        headScreen.screenX,
+                        headScreen.screenY,
+                        tipScreen.screenX,
+                        tipScreen.screenY,
+                        color = 0xFFFFD166.toInt(),
+                        alpha = clipAlpha,
+                        strokeWidth = mapper.pxAt1080p(3.5f)
+                    )
+                }
+            }
+        }
+
+        if (obj.showParticle) {
+            val rOuter = mapper.pxAt1080p(16f)
+            val rMid = mapper.pxAt1080p(9f)
+            val rCore = mapper.pxAt1080p(4.5f)
+
+            simFillPaint.color = endColor
+            simFillPaint.alpha = (clipAlpha * 0.25f).toInt()
+            canvas.drawCircle(headScreen.screenX, headScreen.screenY, rOuter, simFillPaint)
+
+            simFillPaint.alpha = (clipAlpha * 0.55f).toInt()
+            canvas.drawCircle(headScreen.screenX, headScreen.screenY, rMid, simFillPaint)
+
+            simFillPaint.color = Color.WHITE
+            simFillPaint.alpha = clipAlpha
+            canvas.drawCircle(headScreen.screenX, headScreen.screenY, rCore, simFillPaint)
+        }
+    }
+
+    private fun drawVectorField(
+        canvas: Canvas,
+        obj: MathObject.VectorField,
+        clip: MathClip,
+        clipLocalTimeSec: Float,
+        clipAlpha: Int,
+        params: Map<String, Double>,
+        mapper: WorldCoordinateMapper,
+        worldTransform: EvaluatedTransform,
+        worldScale: Float
+    ) {
+        val field = VectorFieldEngine.compile(obj.fxExpr, obj.fyExpr, params) ?: return
+        val t = clipLocalTimeSec.toDouble()
+        val xMin = min(obj.xMin, obj.xMax)
+        val xMax = max(obj.xMin, obj.xMax)
+        val yMin = min(obj.yMin, obj.yMax)
+        val yMax = max(obj.yMin, obj.yMax)
+
+        if (obj.showArrows) {
+            val spacing = obj.gridSpacing.coerceIn(0.4f, 2.0f)
+            val maxLen = obj.maxArrowLength.coerceIn(0.15f, 2.0f)
+            val baseColor = clip.color
+            val arrowStroke = mapper.pxAt1080p(2.6f)
+
+            var gx = xMin
+            while (gx <= xMax + 0.001f) {
+                var gy = yMin
+                while (gy <= yMax + 0.001f) {
+                    if (field.eval(gx.toDouble(), gy.toDouble(), t, fieldScratch)) {
+                        val fx = fieldScratch[0]
+                        val fy = fieldScratch[1]
+                        val mag = hypot(fx, fy)
+                        if (mag > 1e-4) {
+                            val len = (maxLen * tanh(mag * 0.5)).toFloat()
+                            val ux = (fx / mag).toFloat()
+                            val uy = (fy / mag).toFloat()
+
+                            val p0 = projectWorldPoint(mapper, gx, gy, 0f, worldTransform, worldScale, clip.z)
+                            val p1 = projectWorldPoint(
+                                mapper,
+                                gx + ux * len,
+                                gy + uy * len,
+                                0f,
+                                worldTransform,
+                                worldScale,
+                                clip.z
+                            )
+                            if (p0.isVisible && p1.isVisible) {
+                                val col = if (obj.colorByMagnitude) {
+                                    VectorFieldEngine.magnitudeToColor(mag)
+                                } else {
+                                    baseColor
+                                }
+                                drawScreenArrow(
+                                    canvas,
+                                    p0.screenX,
+                                    p0.screenY,
+                                    p1.screenX,
+                                    p1.screenY,
+                                    color = col,
+                                    alpha = (clipAlpha * 0.85f).toInt(),
+                                    strokeWidth = arrowStroke
+                                )
+                            }
+                        }
+                    }
+                    gy += spacing
+                }
+                gx += spacing
+            }
+        }
+
+        if (obj.showStreamlines) {
+            val count = obj.particleCount.coerceIn(8, 80)
+            val period = VectorFieldEngine.STREAMLINE_CYCLE_SEC
+            val xSpan = (xMax - xMin).coerceAtLeast(0.5f)
+            val ySpan = (yMax - yMin).coerceAtLeast(0.5f)
+            val steps = VectorFieldEngine.STREAMLINE_STEPS
+            val baseColor = clip.color
+
+            simStrokePaint.strokeWidth = mapper.pxAt1080p(3.2f)
+            val dotRadius = mapper.pxAt1080p(3.2f)
+
+            for (i in 0 until count) {
+                val sx = xMin + VectorFieldEngine.seedX(i) * xSpan
+                val sy = yMin + VectorFieldEngine.seedY(i) * ySpan
+                val phase = VectorFieldEngine.seedPhase(i)
+                val rawCycle = (clipLocalTimeSec * obj.flowSpeed + phase) % period
+                val cycleTime = if (rawCycle < 0f) rawCycle + period else rawCycle
+
+                val env = when {
+                    cycleTime < 0.35f -> cycleTime / 0.35f
+                    cycleTime > period - 0.45f -> ((period - cycleTime) / 0.45f).coerceAtLeast(0f)
+                    else -> 1f
+                }
+                if (env <= 0.02f) continue
+
+                val ptsCount = VectorFieldEngine.traceStreamlineRk2(
+                    field = field,
+                    startX = sx.toDouble(),
+                    startY = sy.toDouble(),
+                    simTime = t,
+                    cycleTime = cycleTime.toDouble(),
+                    steps = steps,
+                    outPoints = streamlineBuffer,
+                    scratch = fieldScratch
+                )
+                if (ptsCount < 2) continue
+
+                val headWx = streamlineBuffer[(ptsCount - 1) * 2].toDouble()
+                val headWy = streamlineBuffer[(ptsCount - 1) * 2 + 1].toDouble()
+                val streamColor = if (obj.colorByMagnitude && field.eval(headWx, headWy, t, fieldScratch)) {
+                    VectorFieldEngine.magnitudeToColor(hypot(fieldScratch[0], fieldScratch[1]))
+                } else {
+                    baseColor
+                }
+
+                for (s in 0 until ptsCount - 1) {
+                    val p0 = projectWorldPoint(
+                        mapper,
+                        streamlineBuffer[s * 2],
+                        streamlineBuffer[s * 2 + 1],
+                        0f,
+                        worldTransform,
+                        worldScale,
+                        clip.z
+                    )
+                    if (!p0.isVisible) continue
+                    val p1 = projectWorldPoint(
+                        mapper,
+                        streamlineBuffer[(s + 1) * 2],
+                        streamlineBuffer[(s + 1) * 2 + 1],
+                        0f,
+                        worldTransform,
+                        worldScale,
+                        clip.z
+                    )
+                    if (!p1.isVisible) continue
+                    val tailFrac = (s + 1).toFloat() / (ptsCount - 1)
+                    simStrokePaint.color = streamColor
+                    simStrokePaint.alpha = (clipAlpha * env * tailFrac * tailFrac).toInt()
+                    canvas.drawLine(p0.screenX, p0.screenY, p1.screenX, p1.screenY, simStrokePaint)
+                }
+
+                val headScreen = projectWorldPoint(
+                    mapper,
+                    headWx.toFloat(),
+                    headWy.toFloat(),
+                    0f,
+                    worldTransform,
+                    worldScale,
+                    clip.z
+                )
+                if (headScreen.isVisible) {
+                    simFillPaint.color = Color.WHITE
+                    simFillPaint.alpha = (clipAlpha * env * 0.9f).toInt()
+                    canvas.drawCircle(headScreen.screenX, headScreen.screenY, dotRadius, simFillPaint)
+                }
+            }
+        }
+    }
+
+    private fun drawWaveInterferenceField(
+        canvas: Canvas,
+        obj: MathObject.WaveInterferenceField,
+        clip: MathClip,
+        clipLocalTimeSec: Float,
+        clipAlpha: Int,
+        params: Map<String, Double>,
+        mapper: WorldCoordinateMapper,
+        worldTransform: EvaluatedTransform,
+        worldScale: Float,
+        isExportMode: Boolean
+    ) {
+        val slitCount = obj.slitCount.coerceIn(1, 4)
+        val slitSep = evalScalarExpr(obj.slitSeparationExpr, params, 1.8f).coerceIn(0.2f, 5.0f)
+        val wavelength = evalScalarExpr(obj.wavelengthExpr, params, 0.75f).coerceIn(0.2f, 3.0f)
+
+        val bx = obj.barrierX
+        val sx = obj.screenX
+        val yMin = WaveInterferenceRenderer.WORLD_Y_MIN
+        val yMax = WaveInterferenceRenderer.WORLD_Y_MAX
+
+        val waveBmp = waveInterferenceRenderer.renderWaveBitmap(
+            slitCount = slitCount,
+            slitSeparation = slitSep,
+            wavelength = wavelength,
+            waveSpeed = obj.waveSpeed,
+            barrierX = obj.barrierX,
+            screenX = obj.screenX,
+            timeSec = clipLocalTimeSec,
+            positiveColorHex = obj.positiveColorHex,
+            negativeColorHex = obj.negativeColorHex,
+            isExportMode = isExportMode
+        )
+
+        val topLeft = projectWorldPoint(mapper, bx, yMax, 0f, worldTransform, worldScale, clip.z)
+        val bottomRight = projectWorldPoint(mapper, sx, yMin, 0f, worldTransform, worldScale, clip.z)
+        if (topLeft.isVisible && bottomRight.isVisible) {
+            dstRect.set(
+                min(topLeft.screenX, bottomRight.screenX),
+                min(topLeft.screenY, bottomRight.screenY),
+                max(topLeft.screenX, bottomRight.screenX),
+                max(topLeft.screenY, bottomRight.screenY)
+            )
+            bitmapFilterPaint.alpha = clipAlpha
+            canvas.drawBitmap(waveBmp, null, dstRect, bitmapFilterPaint)
+        }
+
+        if (obj.showBarrier) {
+            val slitHalfGap = if (slitCount == 1) (slitSep * 0.5f).coerceIn(0.15f, 0.8f) else 0.16f
+            val halfSpan = (slitCount - 1) * 0.5f
+            val slitCenters = FloatArray(slitCount) { i ->
+                if (slitCount == 1) 0f else (i - halfSpan) * slitSep
+            }.sortedArray()
+
+            simStrokePaint.color = 0xFFE2E8F0.toInt()
+            simStrokePaint.alpha = clipAlpha
+            simStrokePaint.strokeWidth = mapper.pxAt1080p(7f)
+
+            var curY = yMin
+            for (c in slitCenters) {
+                val gapBot = (c - slitHalfGap).coerceIn(yMin, yMax)
+                val gapTop = (c + slitHalfGap).coerceIn(yMin, yMax)
+                if (gapBot > curY) {
+                    val p0 = projectWorldPoint(mapper, bx, curY, 0f, worldTransform, worldScale, clip.z)
+                    val p1 = projectWorldPoint(mapper, bx, gapBot, 0f, worldTransform, worldScale, clip.z)
+                    if (p0.isVisible && p1.isVisible) {
+                        canvas.drawLine(p0.screenX, p0.screenY, p1.screenX, p1.screenY, simStrokePaint)
+                    }
+                }
+                curY = max(curY, gapTop)
+            }
+            if (curY < yMax) {
+                val p0 = projectWorldPoint(mapper, bx, curY, 0f, worldTransform, worldScale, clip.z)
+                val p1 = projectWorldPoint(mapper, bx, yMax, 0f, worldTransform, worldScale, clip.z)
+                if (p0.isVisible && p1.isVisible) {
+                    canvas.drawLine(p0.screenX, p0.screenY, p1.screenX, p1.screenY, simStrokePaint)
+                }
+            }
+        }
+
+        if (obj.showDetectorScreen) {
+            val samples = 120
+            val ySpan = yMax - yMin
+            val graphMaxWidth = 1.45f
+            val posColor = obj.positiveColorHex.toInt()
+            val fringeWidth = mapper.pxAt1080p(12f)
+
+            simPath.reset()
+            var pathStarted = false
+
+            for (i in 0..samples) {
+                val frac = i.toFloat() / samples
+                val worldY = yMin + frac * ySpan
+                val intensity = waveInterferenceRenderer.computePhasorIntensity(
+                    wy = worldY,
+                    barrierX = obj.barrierX,
+                    screenX = obj.screenX,
+                    slitCount = slitCount,
+                    slitSeparation = slitSep,
+                    wavelength = wavelength
+                )
+
+                if (i < samples) {
+                    val nextWorldY = worldY + (ySpan / samples)
+                    val p0 = projectWorldPoint(mapper, sx, worldY, 0f, worldTransform, worldScale, clip.z)
+                    val p1 = projectWorldPoint(mapper, sx, nextWorldY, 0f, worldTransform, worldScale, clip.z)
+                    if (p0.isVisible && p1.isVisible) {
+                        val fringeColor = lerpColor(0xFF090D16.toInt(), posColor, intensity)
+                        simStrokePaint.color = fringeColor
+                        simStrokePaint.alpha = clipAlpha
+                        simStrokePaint.strokeWidth = fringeWidth
+                        canvas.drawLine(p0.screenX, p0.screenY, p1.screenX, p1.screenY, simStrokePaint)
+                    }
+                }
+
+                val curvePt = projectWorldPoint(
+                    mapper,
+                    sx + 0.18f + intensity * graphMaxWidth,
+                    worldY,
+                    0f,
+                    worldTransform,
+                    worldScale,
+                    clip.z
+                )
+                if (curvePt.isVisible) {
+                    if (!pathStarted) {
+                        simPath.moveTo(curvePt.screenX, curvePt.screenY)
+                        pathStarted = true
+                    } else {
+                        simPath.lineTo(curvePt.screenX, curvePt.screenY)
+                    }
+                }
+            }
+
+            val baseBot = projectWorldPoint(mapper, sx + 0.18f, yMin, 0f, worldTransform, worldScale, clip.z)
+            val baseTop = projectWorldPoint(mapper, sx + 0.18f, yMax, 0f, worldTransform, worldScale, clip.z)
+            if (baseBot.isVisible && baseTop.isVisible) {
+                simStrokePaint.color = 0xFF64748B.toInt()
+                simStrokePaint.alpha = (clipAlpha * 0.6f).toInt()
+                simStrokePaint.strokeWidth = mapper.pxAt1080p(2f)
+                canvas.drawLine(baseBot.screenX, baseBot.screenY, baseTop.screenX, baseTop.screenY, simStrokePaint)
+            }
+
+            if (pathStarted) {
+                simStrokePaint.color = 0xFFFFD166.toInt()
+                simStrokePaint.alpha = clipAlpha
+                simStrokePaint.strokeWidth = mapper.pxAt1080p(3.5f)
+                canvas.drawPath(simPath, simStrokePaint)
+            }
+        }
+    }
+
+    private fun drawScreenArrow(
+        canvas: Canvas,
+        x0: Float,
+        y0: Float,
+        x1: Float,
+        y1: Float,
+        color: Int,
+        alpha: Int,
+        strokeWidth: Float
+    ) {
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val len = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+        if (len < 2f) return
+
+        simStrokePaint.color = color
+        simStrokePaint.alpha = alpha
+        simStrokePaint.strokeWidth = strokeWidth
+        canvas.drawLine(x0, y0, x1, y1, simStrokePaint)
+
+        val headLen = (len * 0.32f).coerceIn(5f, 13f)
+        val ux = dx / len
+        val uy = dy / len
+        val px = -uy
+        val py = ux
+
+        val bx = x1 - ux * headLen
+        val by = y1 - uy * headLen
+        val wing = headLen * 0.48f
+
+        simPath.reset()
+        simPath.moveTo(x1, y1)
+        simPath.lineTo(bx + px * wing, by + py * wing)
+        simPath.lineTo(bx - px * wing, by - py * wing)
+        simPath.close()
+
+        simFillPaint.color = color
+        simFillPaint.alpha = alpha
+        canvas.drawPath(simPath, simFillPaint)
+    }
+
+    // -------------------------------------------------------------------------
+    // SmartConnector (Arrows, Double Arrows, Dashed Lines, Springs, Curly Braces)
+    // -------------------------------------------------------------------------
+    private fun drawSmartConnector(
+        canvas: Canvas,
+        clip: MathClip,
+        connector: MathObject.SmartConnector,
+        worldZ: Float,
+        clipMap: Map<String, MathClip>,
+        timeSec: Float,
+        inP: Float,
+        alpha: Float,
+        mapper: WorldCoordinateMapper,
+        params: Map<String, Double>
+    ) {
+        val drawP = if (clip.entryAnim == AnimationType.DRAW_ON) inP.coerceIn(0f, 1f) else 1f
+        if (drawP <= 0.001f || alpha <= 0.001f) return
+
+        val fromTransform = connector.fromClipId.takeIf { it.isNotBlank() }
+            ?.let { clipMap[it] }
+            ?.let {
+                HierarchyResolver.resolveWorldTransform(
+                    clip = it,
+                    clipMap = clipMap,
+                    timeSec = timeSec,
+                    t = timeSec.toDouble(),
+                    params = params,
+                    expressionCache = expressionCache
+                )
+            }
+        val toTransform = connector.toClipId.takeIf { it.isNotBlank() }
+            ?.let { clipMap[it] }
+            ?.let {
+                HierarchyResolver.resolveWorldTransform(
+                    clip = it,
+                    clipMap = clipMap,
+                    timeSec = timeSec,
+                    t = timeSec.toDouble(),
+                    params = params,
+                    expressionCache = expressionCache
+                )
+            }
+
+        val x1 = fromTransform?.x ?: connector.startX
+        val y1 = fromTransform?.y ?: connector.startY
+        val z1 = fromTransform?.z ?: worldZ
+
+        val x2 = toTransform?.x ?: connector.endX
+        val y2 = toTransform?.y ?: connector.endY
+        val z2 = toTransform?.z ?: worldZ
+
+        val dx = x2 - x1
+        val dy = y2 - y1
+        val dz = z2 - z1
+        val rawDist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+        val fullDist3D = sqrt((dx * dx + dy * dy + dz * dz).toDouble()).toFloat()
+        if (rawDist < 1e-4f && abs(dz) < 1e-4f) return
+
+        val ux = if (rawDist > 1e-4f) dx / rawDist else 1f
+        val uy = if (rawDist > 1e-4f) dy / rawDist else 0f
+
+        val pad = connector.endPadding.coerceAtLeast(0f)
+        val safePad = if (rawDist <= pad * 2.2f) rawDist * 0.2f else pad
+
+        val ax = x1 + ux * safePad
+        val ay = y1 + uy * safePad
+        val az = if (rawDist > 1e-4f) z1 + dz * (safePad / rawDist) else z1
+
+        val bxFull = x2 - ux * safePad
+        val byFull = y2 - uy * safePad
+        val bzFull = if (rawDist > 1e-4f) z2 - dz * (safePad / rawDist) else z2
+
+        val bx = ax + (bxFull - ax) * drawP
+        val by = ay + (byFull - ay) * drawP
+        val bz = az + (bzFull - az) * drawP
+
+        val strokeWidthPx = mapper.pxAt1080p(connector.strokeWidthPx.coerceAtLeast(1.5f))
+        val strokeCol = withAlpha(clip.color, alpha)
+
+        val nx = -uy
+        val ny = ux
+        val amp = connector.coilAmplitude.coerceIn(0.05f, 1.5f)
+
+        val pA = mapper.project3D(ax, ay, az)
+        val pB = mapper.project3D(bx, by, bz)
+        if (!pA.isVisible || !pB.isVisible) return
+
+        when (connector.style) {
+            ConnectorStyle.ARROW, ConnectorStyle.DOUBLE_ARROW -> {
+                strokePaint.color = strokeCol
+                strokePaint.strokeWidth = strokeWidthPx
+                canvas.drawLine(pA.screenX, pA.screenY, pB.screenX, pB.screenY, strokePaint)
+
+                fillPaint.color = strokeCol
+                val headSize = mapper.pxAt1080p((connector.strokeWidthPx * 3.4f).coerceIn(12f, 32f))
+                drawArrowHead(canvas, pA.screenX, pA.screenY, pB.screenX, pB.screenY, headSize)
+                if (connector.style == ConnectorStyle.DOUBLE_ARROW && drawP > 0.15f) {
+                    drawArrowHead(canvas, pB.screenX, pB.screenY, pA.screenX, pA.screenY, headSize)
+                }
+            }
+
+            ConnectorStyle.DASHED_LINE -> {
+                val dashOn = mapper.pxAt1080p(18f)
+                val dashOff = mapper.pxAt1080p(12f)
+                if (cachedDashEffect == null || cachedDashOn != dashOn || cachedDashOff != dashOff) {
+                    cachedDashOn = dashOn
+                    cachedDashOff = dashOff
+                    cachedDashEffect = DashPathEffect(floatArrayOf(dashOn, dashOff), 0f)
+                }
+                dashedPaint.color = strokeCol
+                dashedPaint.strokeWidth = strokeWidthPx
+                dashedPaint.pathEffect = cachedDashEffect
+                canvas.drawLine(pA.screenX, pA.screenY, pB.screenX, pB.screenY, dashedPaint)
+                dashedPaint.pathEffect = null
+            }
+
+            ConnectorStyle.SPRING -> {
+                val coils = connector.coilCount.coerceIn(3, 20)
+                val leadFrac = 0.08f
+                workPath.reset()
+                workPath.moveTo(pA.screenX, pA.screenY)
+
+                val leadStart = mapper.project3D(
+                    ax + (bx - ax) * leadFrac,
+                    ay + (by - ay) * leadFrac,
+                    az + (bz - az) * leadFrac
+                )
+                if (leadStart.isVisible) {
+                    workPath.lineTo(leadStart.screenX, leadStart.screenY)
+                }
+
+                val bodySpan = 1f - 2f * leadFrac
+                val halfSteps = coils * 2
+                for (i in 0 until halfSteps) {
+                    val t = leadFrac + bodySpan * ((i + 0.5f) / halfSteps)
+                    val sign = if (i % 2 == 0) 1f else -1f
+                    val wx = ax + (bx - ax) * t + nx * amp * sign
+                    val wy = ay + (by - ay) * t + ny * amp * sign
+                    val wz = az + (bz - az) * t
+                    val pt = mapper.project3D(wx, wy, wz)
+                    if (pt.isVisible) {
+                        workPath.lineTo(pt.screenX, pt.screenY)
+                    }
+                }
+
+                val leadEnd = mapper.project3D(
+                    ax + (bx - ax) * (1f - leadFrac),
+                    ay + (by - ay) * (1f - leadFrac),
+                    az + (bz - az) * (1f - leadFrac)
+                )
+                if (leadEnd.isVisible) {
+                    workPath.lineTo(leadEnd.screenX, leadEnd.screenY)
+                }
+                workPath.lineTo(pB.screenX, pB.screenY)
+
+                strokePaint.color = strokeCol
+                strokePaint.strokeWidth = strokeWidthPx
+                canvas.drawPath(workPath, strokePaint)
+            }
+
+            ConnectorStyle.CURLY_BRACE -> {
+                val spanX = bx - ax
+                val spanY = by - ay
+                val spanZ = bz - az
+
+                val mx = (ax + bx) * 0.5f
+                val my = (ay + by) * 0.5f
+                val mz = (az + bz) * 0.5f
+
+                val tip = mapper.project3D(mx + nx * amp, my + ny * amp, mz)
+                val c1 = mapper.project3D(
+                    ax + spanX * 0.05f + nx * (amp * 0.75f),
+                    ay + spanY * 0.05f + ny * (amp * 0.75f),
+                    az + spanZ * 0.05f
+                )
+                val c2 = mapper.project3D(
+                    mx - spanX * 0.15f + nx * (amp * 0.25f),
+                    my - spanY * 0.15f + ny * (amp * 0.25f),
+                    mz - spanZ * 0.15f
+                )
+                val c3 = mapper.project3D(
+                    mx + spanX * 0.15f + nx * (amp * 0.25f),
+                    my + spanY * 0.15f + ny * (amp * 0.25f),
+                    mz + spanZ * 0.15f
+                )
+                val c4 = mapper.project3D(
+                    bx - spanX * 0.05f + nx * (amp * 0.75f),
+                    by - spanY * 0.05f + ny * (amp * 0.75f),
+                    bz - spanZ * 0.05f
+                )
+
+                if (tip.isVisible && c1.isVisible && c2.isVisible && c3.isVisible && c4.isVisible) {
+                    workPath.reset()
+                    workPath.moveTo(pA.screenX, pA.screenY)
+                    workPath.cubicTo(c1.screenX, c1.screenY, c2.screenX, c2.screenY, tip.screenX, tip.screenY)
+                    workPath.cubicTo(c3.screenX, c3.screenY, c4.screenX, c4.screenY, pB.screenX, pB.screenY)
+                    strokePaint.color = strokeCol
+                    strokePaint.strokeWidth = strokeWidthPx
+                    canvas.drawPath(workPath, strokePaint)
+                }
+            }
+        }
+
+        if ((connector.labelText.isNotBlank() || connector.showLiveDistance) && drawP > 0.35f) {
+            val rawTemplate = connector.labelText.ifBlank { "d = {{dist:2}}" }
+            val distValue = if (mapper.is3DMode) fullDist3D else rawDist
+            val formatted = formatConnectorLabel(rawTemplate, distValue, params)
+
+            val extraOffset = when (connector.style) {
+                ConnectorStyle.SPRING, ConnectorStyle.CURLY_BRACE -> amp + 0.38f
+                else -> 0.38f
+            }
+            val midX = (ax + bxFull) * 0.5f + nx * extraOffset
+            val midY = (ay + byFull) * 0.5f + ny * extraOffset
+            val midZ = (az + bzFull) * 0.5f
+            val labelPt = mapper.project3D(midX, midY, midZ)
+            if (labelPt.isVisible) {
+                labelTextPaint.isFakeBoldText = true
+                drawReadoutPill(
+                    canvas = canvas,
+                    mapper = mapper,
+                    text = formatted,
+                    cx = labelPt.screenX,
+                    cy = labelPt.screenY,
+                    borderColor = clip.color,
+                    alpha = alpha
+                )
+                labelTextPaint.isFakeBoldText = false
+            }
+        }
+    }
+
+    private fun formatConnectorLabel(
+        template: String,
+        rawDist: Float,
+        params: Map<String, Double>
+    ): String {
+        var result = template
+            .replace("{{dist:1}}", String.format(Locale.US, "%.1f", rawDist))
+            .replace("{{dist:2}}", String.format(Locale.US, "%.2f", rawDist))
+            .replace("{{dist}}", String.format(Locale.US, "%.2f", rawDist))
+        for ((key, value) in params) {
+            result = result
+                .replace("{{$key:1}}", String.format(Locale.US, "%.1f", value))
+                .replace("{{$key:2}}", String.format(Locale.US, "%.2f", value))
+                .replace("{{$key}}", String.format(Locale.US, "%.2f", value))
+        }
+        return result
+    }
+
+    // -------------------------------------------------------------------------
+    // ParametricCurve
+    // -------------------------------------------------------------------------
+    private fun renderParametricCurve(
+        canvas: Canvas,
+        mapper: WorldCoordinateMapper,
+        curve: MathObject.ParametricCurve,
+        clip: MathClip,
+        inP: Float,
+        alpha: Float,
+        timeSec: Float,
+        params: Map<String, Double>,
+        transform: EvaluatedTransform,
+        effectiveScale: Float
+    ) {
+        val drawP = if (clip.entryAnim == AnimationType.DRAW_ON) inP.coerceIn(0f, 1f) else 1f
+        if (drawP <= 0.001f || alpha <= 0.001f) return
+
+        val t = timeSec.toDouble()
+        val uMin = expressionCache.evaluateParametric(curve.uMinExpr, u = 0.0, t = t, params = params)
+            ?.takeIf { it.isFinite() } ?: 0.0
+        val uMax = expressionCache.evaluateParametric(curve.uMaxExpr, u = 0.0, t = t, params = params)
+            ?.takeIf { it.isFinite() } ?: (2.0 * PI)
+        val uEnd = uMin + (uMax - uMin) * drawP.toDouble()
+
+        val totalSamples = curve.samples.coerceIn(32, 480)
+        val activeSamples = max(2, (totalSamples * drawP).roundToInt()).coerceAtMost(totalSamples)
+        val startColor = clip.color
+        val endColor = curve.endColorHex.toInt()
+        val hasGradient = (startColor and 0x00FFFFFF) != (endColor and 0x00FFFFFF)
+
+        strokePaint.strokeWidth = mapper.pxAt1080p(curve.strokeWidthPx.coerceAtLeast(1.5f))
+
+        var hasLastDot = false
+        var lastDotX = 0f
+        var lastDotY = 0f
+
+        if (!hasGradient) {
+            workPath.reset()
+            var hasOpenContour = false
+            for (i in 0..activeSamples) {
+                val u = uMin + (uEnd - uMin) * (i.toDouble() / activeSamples)
+                val wx = expressionCache.evaluateParametric(curve.xExpr, u = u, t = t, params = params)?.toFloat()
+                val wy = expressionCache.evaluateParametric(curve.yExpr, u = u, t = t, params = params)?.toFloat()
+                val wz = if (curve.zExpr.isBlank()) {
+                    0f
+                } else {
+                    expressionCache.evaluateParametric(curve.zExpr, u = u, t = t, params = params)?.toFloat() ?: 0f
+                }
+                if (wx == null || wy == null || !wx.isFinite() || !wy.isFinite() || !wz.isFinite() ||
+                    abs(wx) > 50f || abs(wy) > 50f || abs(wz) > 50f
+                ) {
+                    hasOpenContour = false
+                    continue
+                }
+                val pt = projectWorldPoint(mapper, wx, wy, wz, transform, effectiveScale, clip.z)
+                if (!pt.isVisible) {
+                    hasOpenContour = false
+                    continue
+                }
+                if (!hasOpenContour) {
+                    workPath.moveTo(pt.screenX, pt.screenY)
+                    hasOpenContour = true
+                } else {
+                    workPath.lineTo(pt.screenX, pt.screenY)
+                }
+                lastDotX = pt.screenX
+                lastDotY = pt.screenY
+                hasLastDot = true
+            }
+            strokePaint.color = withAlpha(startColor, alpha)
+            canvas.drawPath(workPath, strokePaint)
+        } else {
+            val bands = 24
+            val stepPerBand = max(1, activeSamples / bands)
+            var segStart = 0
+            while (segStart < activeSamples) {
+                val segEnd = min(activeSamples, segStart + stepPerBand)
+                val frac = ((segEnd.toFloat() / activeSamples) * drawP).coerceIn(0f, 1f)
+                strokePaint.color = withAlpha(lerpArgb(startColor, endColor, frac), alpha)
+
+                workPath.reset()
+                var hasOpenContour = false
+                for (i in segStart..segEnd) {
+                    val u = uMin + (uEnd - uMin) * (i.toDouble() / activeSamples)
+                    val wx = expressionCache.evaluateParametric(curve.xExpr, u = u, t = t, params = params)?.toFloat()
+                    val wy = expressionCache.evaluateParametric(curve.yExpr, u = u, t = t, params = params)?.toFloat()
+                    val wz = if (curve.zExpr.isBlank()) {
+                        0f
+                    } else {
+                        expressionCache.evaluateParametric(curve.zExpr, u = u, t = t, params = params)?.toFloat() ?: 0f
+                    }
+                    if (wx == null || wy == null || !wx.isFinite() || !wy.isFinite() || !wz.isFinite() ||
+                        abs(wx) > 50f || abs(wy) > 50f || abs(wz) > 50f
+                    ) {
+                        hasOpenContour = false
+                        continue
+                    }
+                    val pt = projectWorldPoint(mapper, wx, wy, wz, transform, effectiveScale, clip.z)
+                    if (!pt.isVisible) {
+                        hasOpenContour = false
+                        continue
+                    }
+                    if (!hasOpenContour) {
+                        workPath.moveTo(pt.screenX, pt.screenY)
+                        hasOpenContour = true
+                    } else {
+                        workPath.lineTo(pt.screenX, pt.screenY)
+                    }
+                    lastDotX = pt.screenX
+                    lastDotY = pt.screenY
+                    hasLastDot = true
+                }
+                if (hasOpenContour) {
+                    canvas.drawPath(workPath, strokePaint)
+                }
+                segStart = segEnd
+            }
+        }
+
+        if (curve.showTracingDot && hasLastDot) {
+            val dotBaseColor = lerpArgb(startColor, endColor, drawP)
+            val rOuter = mapper.pxAt1080p(15f)
+            val rMid = mapper.pxAt1080p(8.5f)
+            val rCore = mapper.pxAt1080p(4f)
+
+            fillPaint.color = withAlpha(dotBaseColor, alpha * 0.25f)
+            canvas.drawCircle(lastDotX, lastDotY, rOuter, fillPaint)
+
+            fillPaint.color = withAlpha(dotBaseColor, alpha * 0.55f)
+            canvas.drawCircle(lastDotX, lastDotY, rMid, fillPaint)
+
+            fillPaint.color = withAlpha(Color.WHITE, alpha)
+            canvas.drawCircle(lastDotX, lastDotY, rCore, fillPaint)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // AngleArc (Live Vector Angle or Custom Arc + 90° Right-Angle Square)
+    // -------------------------------------------------------------------------
+    private fun renderAngleArc(
+        canvas: Canvas,
+        mapper: WorldCoordinateMapper,
+        arc: MathObject.AngleArc,
+        clip: MathClip,
+        resolved: ResolvedWorldTransform,
+        clipMap: Map<String, MathClip>,
+        timeSec: Float,
+        inP: Float,
+        alpha: Float,
+        params: Map<String, Double>
+    ) {
+        val drawP = if (clip.entryAnim == AnimationType.DRAW_ON) inP.coerceIn(0f, 1f) else 1f
+        if (drawP <= 0.001f || alpha <= 0.001f) return
+
+        val vecA = arc.vectorAClipId.takeIf { it.isNotBlank() }?.let { clipMap[it] }
+            ?.takeIf { it.mathObject is MathObject.MathVector }
+        val vecB = arc.vectorBClipId.takeIf { it.isNotBlank() }?.let { clipMap[it] }
+            ?.takeIf { it.mathObject is MathObject.MathVector }
+
+        val endA = vecA?.let { resolveVectorWorldEndpoints(it, clipMap, timeSec, params) }
+        val endB = vecB?.let { resolveVectorWorldEndpoints(it, clipMap, timeSec, params) }
+
+        val vx: Float
+        val vy: Float
+        val vz: Float
+        val radA: Double
+        val radB: Double
+
+        when {
+            endA != null && endB != null -> {
+                vx = endA.sx
+                vy = endA.sy
+                vz = endA.sz
+                val dxA = (endA.ex - endA.sx).toDouble()
+                val dyA = (endA.ey - endA.sy).toDouble()
+                val dxB = (endB.ex - endB.sx).toDouble()
+                val dyB = (endB.ey - endB.sy).toDouble()
+                if (hypot(dxA, dyA) < 1e-4 || hypot(dxB, dyB) < 1e-4) return
+                radA = atan2(dyA, dxA)
+                radB = atan2(dyB, dxB)
+            }
+            endA != null -> {
+                vx = endA.sx
+                vy = endA.sy
+                vz = endA.sz
+                val dxA = (endA.ex - endA.sx).toDouble()
+                val dyA = (endA.ey - endA.sy).toDouble()
+                if (hypot(dxA, dyA) < 1e-4) return
+                radA = atan2(dyA, dxA)
+                radB = Math.toRadians((arc.angleBDeg - resolved.rotationDeg).toDouble())
+            }
+            endB != null -> {
+                vx = endB.sx
+                vy = endB.sy
+                vz = endB.sz
+                val dxB = (endB.ex - endB.sx).toDouble()
+                val dyB = (endB.ey - endB.sy).toDouble()
+                if (hypot(dxB, dyB) < 1e-4) return
+                radA = Math.toRadians((arc.angleADeg - resolved.rotationDeg).toDouble())
+                radB = atan2(dyB, dxB)
+            }
+            else -> {
+                vx = resolved.x
+                vy = resolved.y
+                vz = resolved.z
+                radA = Math.toRadians((arc.angleADeg - resolved.rotationDeg).toDouble())
+                radB = Math.toRadians((arc.angleBDeg - resolved.rotationDeg).toDouble())
+            }
+        }
+
+        var delta = (radB - radA) % (2.0 * PI)
+        if (delta > PI) delta -= 2.0 * PI
+        if (delta < -PI) delta += 2.0 * PI
+        if (arc.useReflexAngle) {
+            delta = when {
+                abs(delta) <= 1e-4 -> 2.0 * PI
+                delta >= 0.0 -> delta - 2.0 * PI
+                else -> delta + 2.0 * PI
+            }
+        }
+
+        val fullAbsRad = abs(delta)
+        val fullAbsDeg = Math.toDegrees(fullAbsRad)
+        val currentDelta = delta * drawP
+        val radius = (arc.arcRadius * resolved.scale).coerceIn(0.15f, 4.5f)
+        val isRightAngle = arc.showRightAngleBox && !arc.useReflexAngle && abs(fullAbsDeg - 90.0) <= 1.5
+
+        strokePaint.color = withAlpha(clip.color, alpha)
+        strokePaint.strokeWidth = mapper.pxAt1080p(arc.strokeWidthPx.coerceAtLeast(1.5f))
+
+        if (isRightAngle) {
+            val boxSide = radius * 0.72f
+            val radBExact = radA + delta
+            val uAx = cos(radA).toFloat()
+            val uAy = sin(radA).toFloat()
+            val uBx = cos(radBExact).toFloat()
+            val uBy = sin(radBExact).toFloat()
+
+            val pV = mapper.project3D(vx, vy, vz)
+            val p1 = mapper.project3D(vx + uAx * boxSide, vy + uAy * boxSide, vz)
+            val pC = mapper.project3D(vx + (uAx + uBx) * boxSide, vy + (uAy + uBy) * boxSide, vz)
+            val p2 = mapper.project3D(vx + uBx * boxSide, vy + uBy * boxSide, vz)
+
+            if (pV.isVisible && p1.isVisible && pC.isVisible && p2.isVisible) {
+                if (arc.fillAlpha > 0.005f) {
+                    workPath.reset()
+                    workPath.moveTo(pV.screenX, pV.screenY)
+                    workPath.lineTo(p1.screenX, p1.screenY)
+                    workPath.lineTo(pC.screenX, pC.screenY)
+                    workPath.lineTo(p2.screenX, p2.screenY)
+                    workPath.close()
+                    fillPaint.color = withAlpha(clip.color, arc.fillAlpha * alpha * drawP)
+                    canvas.drawPath(workPath, fillPaint)
+                }
+
+                workPath.reset()
+                workPath.moveTo(p1.screenX, p1.screenY)
+                workPath.lineTo(pC.screenX, pC.screenY)
+                workPath.lineTo(p2.screenX, p2.screenY)
+                if (drawP < 0.999f) {
+                    extractPathProgress(workPath, drawP, partialPath)
+                    canvas.drawPath(partialPath, strokePaint)
+                } else {
+                    canvas.drawPath(workPath, strokePaint)
+                }
+            }
+        } else {
+            val pV = mapper.project3D(vx, vy, vz)
+            val steps = 32
+            workPath.reset()
+            partialPath.reset()
+            var sectorStarted = false
+            var arcStarted = false
+
+            if (pV.isVisible) {
+                workPath.moveTo(pV.screenX, pV.screenY)
+                sectorStarted = true
+            }
+
+            for (i in 0..steps) {
+                val ang = radA + currentDelta * (i.toDouble() / steps)
+                val pt = mapper.project3D(
+                    vx + cos(ang).toFloat() * radius,
+                    vy + sin(ang).toFloat() * radius,
+                    vz
+                )
+                if (!pt.isVisible) continue
+                if (sectorStarted) workPath.lineTo(pt.screenX, pt.screenY)
+                if (!arcStarted) {
+                    partialPath.moveTo(pt.screenX, pt.screenY)
+                    arcStarted = true
+                } else {
+                    partialPath.lineTo(pt.screenX, pt.screenY)
+                }
+            }
+
+            if (sectorStarted && arcStarted && arc.fillAlpha > 0.005f) {
+                workPath.close()
+                fillPaint.color = withAlpha(clip.color, arc.fillAlpha * alpha)
+                canvas.drawPath(workPath, fillPaint)
+            }
+            if (arcStarted) {
+                canvas.drawPath(partialPath, strokePaint)
+            }
+        }
+
+        if (arc.showLabel && drawP > 0.35f) {
+            val midRad = radA + delta * 0.5
+            val labelRadius = if (isRightAngle) radius * 1.25f else radius + 0.42f
+            val lx = vx + cos(midRad).toFloat() * labelRadius
+            val ly = vy + sin(midRad).toFloat() * labelRadius
+            val labelPt = mapper.project3D(lx, ly, vz)
+            if (labelPt.isVisible) {
+                val text = formatAngleLabel(arc.customLabel, fullAbsDeg, fullAbsRad, arc.useRadians, params)
+                labelTextPaint.isFakeBoldText = true
+                drawReadoutPill(
+                    canvas = canvas,
+                    mapper = mapper,
+                    text = text,
+                    cx = labelPt.screenX,
+                    cy = labelPt.screenY,
+                    borderColor = clip.color,
+                    alpha = alpha
+                )
+                labelTextPaint.isFakeBoldText = false
+            }
+        }
+    }
+
+    private data class WorldVecEndpoints(
+        val sx: Float,
+        val sy: Float,
+        val sz: Float,
+        val ex: Float,
+        val ey: Float,
+        val ez: Float
+    )
+
+    private fun resolveVectorWorldEndpoints(
+        vecClip: MathClip,
+        clipMap: Map<String, MathClip>,
+        timeSec: Float,
+        params: Map<String, Double>
+    ): WorldVecEndpoints? {
+        val vec = vecClip.mathObject as? MathObject.MathVector ?: return null
+        val tf = HierarchyResolver.resolveWorldTransform(
+            clip = vecClip,
+            clipMap = clipMap,
+            timeSec = timeSec,
+            t = timeSec.toDouble(),
+            params = params,
+            expressionCache = expressionCache
+        )
+        val lsx = resolveExpr(vec.startXExpr, vec.startX, timeSec, params)
+        val lsy = resolveExpr(vec.startYExpr, vec.startY, timeSec, params)
+        val lsz = resolveExpr(vec.startZExpr, vec.startZ, timeSec, params)
+        val lex = resolveExpr(vec.endXExpr, vec.endX, timeSec, params)
+        val ley = resolveExpr(vec.endYExpr, vec.endY, timeSec, params)
+        val lez = resolveExpr(vec.endZExpr, vec.endZ, timeSec, params)
+
+        val rad = -Math.toRadians(tf.rotationDeg.toDouble())
+        val cosA = cos(rad).toFloat()
+        val sinA = sin(rad).toFloat()
+        val s = tf.scale
+
+        return WorldVecEndpoints(
+            sx = tf.x + s * (lsx * cosA - lsy * sinA),
+            sy = tf.y + s * (lsx * sinA + lsy * cosA),
+            sz = tf.z + s * lsz,
+            ex = tf.x + s * (lex * cosA - ley * sinA),
+            ey = tf.y + s * (lex * sinA + ley * cosA),
+            ez = tf.z + s * lez
+        )
+    }
+
+    private fun formatAngleLabel(
+        template: String,
+        deg: Double,
+        rad: Double,
+        useRadians: Boolean,
+        params: Map<String, Double>
+    ): String {
+        if (template.isBlank()) {
+            return if (useRadians) {
+                String.format(Locale.US, "%.2f rad", rad)
+            } else {
+                String.format(Locale.US, "%.1f°", deg)
+            }
+        }
+        val activeValue = if (useRadians) rad else deg
+        var result = template
+            .replace("{{angle:0}}", String.format(Locale.US, "%.0f", activeValue))
+            .replace("{{angle:1}}", String.format(Locale.US, "%.1f", activeValue))
+            .replace("{{angle:2}}", String.format(Locale.US, "%.2f", activeValue))
+            .replace("{{angle}}", String.format(Locale.US, "%.1f", activeValue))
+            .replace("{{deg:0}}", String.format(Locale.US, "%.0f", deg))
+            .replace("{{deg:1}}", String.format(Locale.US, "%.1f", deg))
+            .replace("{{deg}}", String.format(Locale.US, "%.1f", deg))
+            .replace("{{rad:2}}", String.format(Locale.US, "%.2f", rad))
+            .replace("{{rad}}", String.format(Locale.US, "%.2f", rad))
+        for ((key, value) in params) {
+            result = result
+                .replace("{{$key:1}}", String.format(Locale.US, "%.1f", value))
+                .replace("{{$key:2}}", String.format(Locale.US, "%.2f", value))
+                .replace("{{$key}}", String.format(Locale.US, "%.2f", value))
+        }
+        return result
+    }
+
+    private fun drawNumberLine(
+        canvas: Canvas,
+        clip: MathClip,
+        nl: MathObject.NumberLine,
+        worldTransform: EvaluatedTransform,
+        effectiveScale: Float,
+        timeSec: Float,
+        inP: Float,
+        isDrawOn: Boolean,
+        alpha: Float,
+        mapper: WorldCoordinateMapper,
+        params: Map<String, Double>,
+        canvasBackgroundHex: Long
+    ) {
+        if (inP <= 0.001f || alpha <= 0.001f) return
+
+        val minV = nl.minVal
+        val maxV = if (nl.maxVal > nl.minVal + 0.01f) nl.maxVal else nl.minVal + 0.01f
+        val span = maxV - minV
+        val visualLen = nl.visualLength.coerceIn(2f, 18f)
+        val halfLen = visualLen * 0.5f
+        val step = nl.tickStep.coerceAtLeast(0.1f)
+        val minorDivs = nl.minorSubdivisions.coerceIn(1, 5)
+        val sizeScale = if (mapper.is3DMode) effectiveScale else 1f
+
+        fun localToScreen(lx: Float, ly: Float): ProjectedPoint =
+            projectWorldPoint(mapper, lx, ly, 0f, worldTransform, effectiveScale, clip.z)
+
+        fun evalScalar(expr: String): Float {
+            if (expr.isBlank()) return Float.NaN
+            return expressionCache.evaluate(expr, x = 0.0, t = timeSec.toDouble(), params = params)
+                ?.toFloat() ?: Float.NaN
+        }
+
+        val sweepP = if (isDrawOn) inP.coerceIn(0f, 1f) else 1f
+        val overlayP = if (isDrawOn) ((inP - 0.6f) / 0.4f).coerceIn(0f, 1f) else 1f
+        val overlayAlpha = (alpha * overlayP).coerceIn(0f, 1f)
+
+        val axisColor = clip.color
+        val baseStroke = mapper.pxAt1080p(clip.strokeWidthPx.takeIf { it > 0f } ?: 4f) * sizeScale
+        strokePaint.color = withAlpha(axisColor, alpha)
+        strokePaint.strokeWidth = baseStroke
+
+        // 1. Main axis shaft (animated left-to-right for DRAW_ON)
+        val drawnEndX = -halfLen + visualLen * sweepP
+        val pStart = localToScreen(-halfLen, 0f)
+        val pEnd = localToScreen(drawnEndX, 0f)
+        if (pStart.isVisible && pEnd.isVisible) {
+            canvas.drawLine(pStart.screenX, pStart.screenY, pEnd.screenX, pEnd.screenY, strokePaint)
+
+            if (nl.showArrows) {
+                fillPaint.color = withAlpha(axisColor, alpha)
+                val headSize = mapper.pxAt1080p(((clip.strokeWidthPx.takeIf { it > 0f } ?: 4f) * 3.2f).coerceIn(12f, 24f)) * sizeScale
+                if (sweepP > 0.05f) {
+                    drawArrowHead(canvas, pEnd.screenX, pEnd.screenY, pStart.screenX, pStart.screenY, headSize)
+                }
+                if (sweepP >= 0.98f) {
+                    drawArrowHead(canvas, pStart.screenX, pStart.screenY, pEnd.screenX, pEnd.screenY, headSize)
+                }
+            }
+        }
+
+        // 2. Major & Minor Ticks + Labels
+        val majorTicks = NumberLineMath.generateTickValues(minV, maxV, step)
+        plainTextPaint.textAlign = Paint.Align.CENTER
+        plainTextPaint.isFakeBoldText = false
+        plainTextPaint.textSize = (mapper.pxAt1080p(24f) * sizeScale).coerceIn(12f, 52f)
+
+        if (minorDivs > 1 && majorTicks.size >= 2) {
+            val minorStep = (majorTicks[1] - majorTicks[0]) / minorDivs
+            val firstMinor = majorTicks.first() - step
+            val lastMinor = majorTicks.last() + step
+            var v = firstMinor
+            var guard = 0
+            strokePaint.strokeWidth = (baseStroke * 0.6f).coerceAtLeast(1.5f)
+            while (v <= lastMinor + 1e-4f && guard < 400) {
+                guard++
+                if (v >= minV - 1e-4f && v <= maxV + 1e-4f) {
+                    val u = (v - minV) / span
+                    if (u <= sweepP) {
+                        val pop = if (isDrawOn) ((sweepP - u) / 0.08f).coerceIn(0f, 1f) else 1f
+                        strokePaint.color = withAlpha(axisColor, alpha * 0.45f * pop)
+                        val lx = NumberLineMath.valueToLocalX(v, minV, maxV, visualLen)
+                        val top = localToScreen(lx, 0.10f)
+                        val bot = localToScreen(lx, -0.10f)
+                        if (top.isVisible && bot.isVisible) {
+                            canvas.drawLine(top.screenX, top.screenY, bot.screenX, bot.screenY, strokePaint)
+                        }
+                    }
+                }
+                v += minorStep
+            }
+        }
+
+        strokePaint.strokeWidth = (baseStroke * 0.85f).coerceAtLeast(2f)
+        for (tickVal in majorTicks) {
+            val u = (tickVal - minV) / span
+            if (u > sweepP) continue
+            val pop = if (isDrawOn) ((sweepP - u) / 0.08f).coerceIn(0f, 1f) else 1f
+            val tickAlpha = alpha * pop
+
+            val lx = NumberLineMath.valueToLocalX(tickVal, minV, maxV, visualLen)
+            strokePaint.color = withAlpha(axisColor, tickAlpha)
+            val top = localToScreen(lx, 0.18f)
+            val bot = localToScreen(lx, -0.18f)
+            if (top.isVisible && bot.isVisible) {
+                canvas.drawLine(top.screenX, top.screenY, bot.screenX, bot.screenY, strokePaint)
+            }
+
+            if (nl.showLabels) {
+                plainTextPaint.color = withAlpha(axisColor, tickAlpha)
+                val lbl = NumberLineMath.formatTickLabel(tickVal, nl.unitFormat)
+                val pt = localToScreen(lx, -0.42f)
+                if (pt.isVisible) {
+                    val fm = plainTextPaint.fontMetrics
+                    canvas.drawText(lbl, pt.screenX, pt.screenY - (fm.ascent + fm.descent) * 0.5f, plainTextPaint)
+                }
+            }
+        }
+
+        if (overlayAlpha <= 0.001f) return
+
+        // 3. Highlighted Intervals
+        val bgColorInt = canvasBackgroundHex.toInt()
+        val dotRadius = mapper.pxAt1080p(10f) * sizeScale
+        val ringStroke = mapper.pxAt1080p(3.5f) * sizeScale
+
+        for (interval in nl.intervals) {
+            val rawStart = evalScalar(interval.startExpr)
+            val rawEnd = evalScalar(interval.endExpr)
+            if (!rawStart.isFinite() || !rawEnd.isFinite()) continue
+
+            val swapped = rawStart > rawEnd
+            val a = if (swapped) rawEnd else rawStart
+            val b = if (swapped) rawStart else rawEnd
+            val incA = if (swapped) interval.includeEnd else interval.includeStart
+            val incB = if (swapped) interval.includeStart else interval.includeEnd
+
+            if (b < minV || a > maxV) continue
+
+            val clampedA = a.coerceIn(minV, maxV)
+            val clampedB = b.coerceIn(minV, maxV)
+            val lxA = NumberLineMath.valueToLocalX(clampedA, minV, maxV, visualLen)
+            val lxB = NumberLineMath.valueToLocalX(clampedB, minV, maxV, visualLen)
+            val scA = localToScreen(lxA, 0f)
+            val scB = localToScreen(lxB, 0f)
+            if (!scA.isVisible || !scB.isVisible) continue
+
+            val intervalColor = interval.colorHex.toInt()
+            strokePaint.color = withAlpha(intervalColor, overlayAlpha)
+            strokePaint.strokeWidth = baseStroke * 2.4f
+            canvas.drawLine(scA.screenX, scA.screenY, scB.screenX, scB.screenY, strokePaint)
+
+            fun drawEndpoint(value: Float, included: Boolean) {
+                if (value < minV - 1e-4f || value > maxV + 1e-4f) return
+                val pt = localToScreen(NumberLineMath.valueToLocalX(value, minV, maxV, visualLen), 0f)
+                if (!pt.isVisible) return
+                if (included) {
+                    fillPaint.color = withAlpha(intervalColor, overlayAlpha)
+                    canvas.drawCircle(pt.screenX, pt.screenY, dotRadius, fillPaint)
+                } else {
+                    fillPaint.color = withAlpha(bgColorInt, overlayAlpha)
+                    canvas.drawCircle(pt.screenX, pt.screenY, dotRadius, fillPaint)
+                    strokePaint.color = withAlpha(intervalColor, overlayAlpha)
+                    strokePaint.strokeWidth = ringStroke
+                    canvas.drawCircle(pt.screenX, pt.screenY, dotRadius, strokePaint)
+                }
+            }
+
+            drawEndpoint(a, incA)
+            drawEndpoint(b, incB)
+
+            if (interval.label.isNotBlank()) {
+                val midPt = localToScreen((lxA + lxB) * 0.5f, 0.50f)
+                if (midPt.isVisible) {
+                    drawReadoutPill(canvas, mapper, interval.label, midPt.screenX, midPt.screenY, intervalColor, overlayAlpha)
+                }
+            }
+        }
+
+        // 4. Moving Value Pointers
+        for (pointer in nl.pointers) {
+            val v = evalScalar(pointer.valueExpr)
+            if (!v.isFinite() || v < minV - 1e-4f || v > maxV + 1e-4f) continue
+
+            val lx = NumberLineMath.valueToLocalX(v, minV, maxV, visualLen)
+            val dir = if (pointer.showAbove) 1f else -1f
+            val ptrColor = pointer.colorHex.toInt()
+            fillPaint.color = withAlpha(ptrColor, overlayAlpha)
+
+            val axisDot = localToScreen(lx, 0f)
+            if (axisDot.isVisible) {
+                canvas.drawCircle(axisDot.screenX, axisDot.screenY, dotRadius * 0.85f, fillPaint)
+            }
+
+            val tip = localToScreen(lx, dir * 0.14f)
+            val baseL = localToScreen(lx - 0.14f, dir * 0.38f)
+            val baseR = localToScreen(lx + 0.14f, dir * 0.38f)
+            if (tip.isVisible && baseL.isVisible && baseR.isVisible) {
+                workPath.reset()
+                workPath.moveTo(tip.screenX, tip.screenY)
+                workPath.lineTo(baseL.screenX, baseL.screenY)
+                workPath.lineTo(baseR.screenX, baseR.screenY)
+                workPath.close()
+                canvas.drawPath(workPath, fillPaint)
+            }
+
+            if (pointer.showValueBadge || pointer.label.isNotBlank()) {
+                val formattedVal = NumberLineMath.formatTickLabel(v, nl.unitFormat)
+                val badgeText = when {
+                    pointer.label.isNotBlank() && pointer.showValueBadge -> "${pointer.label} = $formattedVal"
+                    pointer.label.isNotBlank() -> pointer.label
+                    else -> formattedVal
+                }
+                val badgePt = localToScreen(lx, dir * 0.72f)
+                if (badgePt.isVisible) {
+                    drawReadoutPill(canvas, mapper, badgeText, badgePt.screenX, badgePt.screenY, ptrColor, overlayAlpha)
+                }
+            }
+        }
+    }
+
+    private fun drawMathMatrixTable(
+        canvas: Canvas,
+        clip: MathClip,
+        mat: MathObject.MathMatrixTable,
+        worldTransform: EvaluatedTransform,
+        effectiveScale: Float,
+        timeSec: Float,
+        inP: Float,
+        isDrawOn: Boolean,
+        alpha: Float,
+        mapper: WorldCoordinateMapper,
+        params: Map<String, Double>
+    ) {
+        if (inP <= 0.001f || alpha <= 0.001f) return
+
+        val rows = mat.rows.coerceIn(1, 6)
+        val cols = mat.cols.coerceIn(1, 6)
+        val cellW = mat.cellWidth.coerceIn(0.6f, 3.0f)
+        val cellH = mat.cellHeight.coerceIn(0.45f, 2.0f)
+        val totalW = cols * cellW
+        val totalH = rows * cellH
+        val halfW = totalW * 0.5f
+        val halfH = totalH * 0.5f
+        val sizeScale = if (mapper.is3DMode) effectiveScale else 1f
+
+        fun localToScreen(lx: Float, ly: Float): ProjectedPoint =
+            projectWorldPoint(mapper, lx, ly, 0f, worldTransform, effectiveScale, clip.z)
+
+        fun fillQuad(x1: Float, y1: Float, x2: Float, y2: Float, drawBorder: Boolean = false) {
+            val p0 = localToScreen(x1, y1)
+            val p1 = localToScreen(x2, y1)
+            val p2 = localToScreen(x2, y2)
+            val p3 = localToScreen(x1, y2)
+            if (!p0.isVisible || !p1.isVisible || !p2.isVisible || !p3.isVisible) return
+            workPath.reset()
+            workPath.moveTo(p0.screenX, p0.screenY)
+            workPath.lineTo(p1.screenX, p1.screenY)
+            workPath.lineTo(p2.screenX, p2.screenY)
+            workPath.lineTo(p3.screenX, p3.screenY)
+            workPath.close()
+            canvas.drawPath(workPath, fillPaint)
+            if (drawBorder) canvas.drawPath(workPath, strokePaint)
+        }
+
+        // 1. Staggered reveal timing
+        val frameP = if (isDrawOn) (inP / 0.28f).coerceIn(0f, 1f) else 1f
+
+        fun cellProgress(r: Int, c: Int): Float {
+            if (!isDrawOn) return 1f
+            if (inP <= 0.22f) return 0f
+            if (mat.revealMode == MatrixRevealMode.ALL_AT_ONCE) {
+                return ((inP - 0.22f) / 0.78f).coerceIn(0f, 1f)
+            }
+            val (order, total) = when (mat.revealMode) {
+                MatrixRevealMode.ROW_BY_ROW -> r to rows
+                MatrixRevealMode.COL_BY_COL -> c to cols
+                MatrixRevealMode.CELL_BY_CELL -> (r * cols + c) to (rows * cols)
+                MatrixRevealMode.ALL_AT_ONCE -> 0 to 1
+            }
+            val window = 0.78f
+            val itemDur = (window / total.coerceAtLeast(1) * 1.35f).coerceIn(0.14f, window)
+            val start = if (total <= 1) {
+                0.22f
+            } else {
+                0.22f + (window - itemDur).coerceAtLeast(0f) * (order.toFloat() / (total - 1))
+            }
+            return ((inP - start) / itemDur).coerceIn(0f, 1f)
+        }
+
+        // 2. Highlights Layer (behind text)
+        val hlColor = mat.highlightColorHex.toInt()
+        fillPaint.color = withAlpha(hlColor, alpha * mat.highlightAlpha.coerceIn(0f, 0.85f) * frameP)
+        strokePaint.color = withAlpha(hlColor, alpha * 0.55f * frameP)
+        strokePaint.strokeWidth = mapper.pxAt1080p(2f) * sizeScale
+        val pad = 0.06f
+
+        for (r in mat.highlightedRows) {
+            if (r in 0 until rows) {
+                val yTop = halfH - r * cellH - pad
+                val yBot = halfH - (r + 1) * cellH + pad
+                fillQuad(-halfW + pad, yTop, halfW - pad, yBot, drawBorder = true)
+            }
+        }
+        for (c in mat.highlightedCols) {
+            if (c in 0 until cols) {
+                val xLeft = -halfW + c * cellW + pad
+                val xRight = -halfW + (c + 1) * cellW - pad
+                fillQuad(xLeft, halfH - pad, xRight, -halfH + pad, drawBorder = true)
+            }
+        }
+
+        if (mat.bracketStyle == MatrixBracketStyle.TABLE && mat.showHeaderRow && rows >= 1) {
+            fillPaint.color = withAlpha(Color.WHITE, alpha * 0.10f * frameP)
+            fillQuad(-halfW, halfH, halfW, halfH - cellH, drawBorder = false)
+        }
+
+        // 3. Brackets / Table Grid Layer
+        val frameColor = clip.color
+        val strokeW = mapper.pxAt1080p(clip.strokeWidthPx.takeIf { it > 0f } ?: 4f) * sizeScale
+        strokePaint.color = withAlpha(frameColor, alpha * frameP)
+        strokePaint.strokeWidth = strokeW
+
+        val drawHalfH = halfH * frameP
+        val bracketOffset = 0.14f
+
+        when (mat.bracketStyle) {
+            MatrixBracketStyle.SQUARE -> {
+                val serif = 0.18f * frameP
+                val lx = -halfW - bracketOffset
+                val rx = halfW + bracketOffset
+
+                val lp0 = localToScreen(lx + serif, drawHalfH)
+                val lp1 = localToScreen(lx, drawHalfH)
+                val lp2 = localToScreen(lx, -drawHalfH)
+                val lp3 = localToScreen(lx + serif, -drawHalfH)
+                if (lp0.isVisible && lp1.isVisible && lp2.isVisible && lp3.isVisible) {
+                    workPath.reset()
+                    workPath.moveTo(lp0.screenX, lp0.screenY)
+                    workPath.lineTo(lp1.screenX, lp1.screenY)
+                    workPath.lineTo(lp2.screenX, lp2.screenY)
+                    workPath.lineTo(lp3.screenX, lp3.screenY)
+                    canvas.drawPath(workPath, strokePaint)
+                }
+
+                val rp0 = localToScreen(rx - serif, drawHalfH)
+                val rp1 = localToScreen(rx, drawHalfH)
+                val rp2 = localToScreen(rx, -drawHalfH)
+                val rp3 = localToScreen(rx - serif, -drawHalfH)
+                if (rp0.isVisible && rp1.isVisible && rp2.isVisible && rp3.isVisible) {
+                    workPath.reset()
+                    workPath.moveTo(rp0.screenX, rp0.screenY)
+                    workPath.lineTo(rp1.screenX, rp1.screenY)
+                    workPath.lineTo(rp2.screenX, rp2.screenY)
+                    workPath.lineTo(rp3.screenX, rp3.screenY)
+                    canvas.drawPath(workPath, strokePaint)
+                }
+            }
+
+            MatrixBracketStyle.ROUND -> {
+                val curveBulge = 0.24f * frameP
+                val lx = -halfW - bracketOffset
+                val rx = halfW + bracketOffset
+
+                val lTop = localToScreen(lx + curveBulge, drawHalfH)
+                val lC1 = localToScreen(lx - curveBulge * 0.55f, drawHalfH * 0.55f)
+                val lC2 = localToScreen(lx - curveBulge * 0.55f, -drawHalfH * 0.55f)
+                val lBot = localToScreen(lx + curveBulge, -drawHalfH)
+                if (lTop.isVisible && lC1.isVisible && lC2.isVisible && lBot.isVisible) {
+                    workPath.reset()
+                    workPath.moveTo(lTop.screenX, lTop.screenY)
+                    workPath.cubicTo(lC1.screenX, lC1.screenY, lC2.screenX, lC2.screenY, lBot.screenX, lBot.screenY)
+                    canvas.drawPath(workPath, strokePaint)
+                }
+
+                val rTop = localToScreen(rx - curveBulge, drawHalfH)
+                val rC1 = localToScreen(rx + curveBulge * 0.55f, drawHalfH * 0.55f)
+                val rC2 = localToScreen(rx + curveBulge * 0.55f, -drawHalfH * 0.55f)
+                val rBot = localToScreen(rx - curveBulge, -drawHalfH)
+                if (rTop.isVisible && rC1.isVisible && rC2.isVisible && rBot.isVisible) {
+                    workPath.reset()
+                    workPath.moveTo(rTop.screenX, rTop.screenY)
+                    workPath.cubicTo(rC1.screenX, rC1.screenY, rC2.screenX, rC2.screenY, rBot.screenX, rBot.screenY)
+                    canvas.drawPath(workPath, strokePaint)
+                }
+            }
+
+            MatrixBracketStyle.DETERMINANT -> {
+                val lx = -halfW - bracketOffset
+                val rx = halfW + bracketOffset
+                val lt = localToScreen(lx, drawHalfH)
+                val lb = localToScreen(lx, -drawHalfH)
+                val rt = localToScreen(rx, drawHalfH)
+                val rb = localToScreen(rx, -drawHalfH)
+                if (lt.isVisible && lb.isVisible) canvas.drawLine(lt.screenX, lt.screenY, lb.screenX, lb.screenY, strokePaint)
+                if (rt.isVisible && rb.isVisible) canvas.drawLine(rt.screenX, rt.screenY, rb.screenX, rb.screenY, strokePaint)
+            }
+
+            MatrixBracketStyle.TABLE -> {
+                val p0 = localToScreen(-halfW, drawHalfH)
+                val p1 = localToScreen(halfW, drawHalfH)
+                val p2 = localToScreen(halfW, -drawHalfH)
+                val p3 = localToScreen(-halfW, -drawHalfH)
+                if (p0.isVisible && p1.isVisible && p2.isVisible && p3.isVisible) {
+                    workPath.reset()
+                    workPath.moveTo(p0.screenX, p0.screenY)
+                    workPath.lineTo(p1.screenX, p1.screenY)
+                    workPath.lineTo(p2.screenX, p2.screenY)
+                    workPath.lineTo(p3.screenX, p3.screenY)
+                    workPath.close()
+                    canvas.drawPath(workPath, strokePaint)
+                }
+
+                val thinStroke = (strokeW * 0.6f).coerceAtLeast(1.5f)
+                for (r in 1 until rows) {
+                    val y = halfH - r * cellH
+                    val a = localToScreen(-halfW, y)
+                    val b = localToScreen(halfW, y)
+                    if (!a.isVisible || !b.isVisible) continue
+                    val isHeaderSep = mat.showHeaderRow && r == 1
+                    strokePaint.color = withAlpha(frameColor, if (isHeaderSep) alpha * frameP else alpha * 0.35f * frameP)
+                    strokePaint.strokeWidth = if (isHeaderSep) strokeW else thinStroke
+                    canvas.drawLine(a.screenX, a.screenY, b.screenX, b.screenY, strokePaint)
+                }
+                strokePaint.color = withAlpha(frameColor, alpha * 0.35f * frameP)
+                strokePaint.strokeWidth = thinStroke
+                for (c in 1 until cols) {
+                    val x = -halfW + c * cellW
+                    val a = localToScreen(x, drawHalfH)
+                    val b = localToScreen(x, -drawHalfH)
+                    if (a.isVisible && b.isVisible) {
+                        canvas.drawLine(a.screenX, a.screenY, b.screenX, b.screenY, strokePaint)
+                    }
+                }
+            }
+        }
+
+        // 4. Cell Text Layer (with auto-fit against screen cell width)
+        val baseFontSize = (mapper.pxAt1080p(mat.fontSizeSp.coerceIn(18f, 80f)) * sizeScale).coerceIn(12f, 140f)
+        plainTextPaint.textAlign = Paint.Align.CENTER
+
+        val sampleLeft = localToScreen(-cellW * 0.5f, 0f)
+        val sampleRight = localToScreen(cellW * 0.5f, 0f)
+        val screenCellW = if (sampleLeft.isVisible && sampleRight.isVisible) {
+            hypot((sampleRight.screenX - sampleLeft.screenX).toDouble(), (sampleRight.screenY - sampleLeft.screenY).toDouble()).toFloat()
+                .coerceAtLeast(24f)
+        } else {
+            mapper.worldLengthToPx(cellW) * sizeScale
+        }
+
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val cp = cellProgress(r, c)
+                if (cp <= 0.001f) continue
+
+                val raw = mat.cells.getOrNull(r * cols + c).orEmpty()
+                val display = MatrixMath.evaluateCellDisplay(raw, timeSec.toDouble(), params, expressionCache)
+                if (display.isEmpty()) continue
+
+                val cx = -halfW + (c + 0.5f) * cellW
+                val easeOffsetY = 0.12f * (1f - cp)
+                val cy = halfH - (r + 0.5f) * cellH + easeOffsetY
+                val pt = localToScreen(cx, cy)
+                if (!pt.isVisible) continue
+
+                val useBasisColor = mat.colorBasisColumns &&
+                    mat.bracketStyle != MatrixBracketStyle.TABLE &&
+                    c in BASIS_COL_COLORS.indices
+
+                plainTextPaint.color = withAlpha(if (useBasisColor) BASIS_COL_COLORS[c] else frameColor, alpha * cp)
+                plainTextPaint.isFakeBoldText = mat.bracketStyle == MatrixBracketStyle.TABLE && mat.showHeaderRow && r == 0
+
+                plainTextPaint.textSize = baseFontSize
+                val measured = plainTextPaint.measureText(display)
+                val maxAllowedW = screenCellW * 0.88f
+                if (measured > maxAllowedW && measured > 0f) {
+                    plainTextPaint.textSize = (baseFontSize * (maxAllowedW / measured)).coerceAtLeast(11f)
+                }
+
+                val fm = plainTextPaint.fontMetrics
+                canvas.drawText(display, pt.screenX, pt.screenY - (fm.ascent + fm.descent) * 0.5f, plainTextPaint)
+            }
+        }
+        plainTextPaint.isFakeBoldText = false
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
     private fun projectWorldPoint(
@@ -2095,6 +3929,376 @@ class MathSceneRenderer(
         canvas.drawPath(arrowPath, fillPaint)
     }
 
+    // -------------------------------------------------------------------------
+    // FreehandDrawing ("Sketch / Chalk") & Solid3D ("3D Shape")
+    // -------------------------------------------------------------------------
+    private fun drawFreehandDrawing(
+        canvas: Canvas,
+        clip: MathClip,
+        drawing: MathObject.FreehandDrawing,
+        worldTransform: EvaluatedTransform,
+        worldScale: Float,
+        inP: Float,
+        isDrawOn: Boolean,
+        clipAlpha: Int,
+        mapper: WorldCoordinateMapper,
+        draftStroke: InkStroke?
+    ) {
+        if (clipAlpha <= 0) return
+
+        val sizeScale = if (mapper.is3DMode) worldScale.coerceIn(0.3f, 4f) else 1f
+        val baseStrokeW = mapper.pxAt1080p(clip.strokeWidthPx.takeIf { it > 0f } ?: 5f) * sizeScale
+        val lengths = InkStrokeMath.computeStrokeLengths(drawing.strokes)
+        val totalLen = lengths.sum().coerceAtLeast(0.01f)
+        var cumBefore = 0f
+
+        for (i in drawing.strokes.indices) {
+            val stroke = drawing.strokes[i]
+            val lenI = lengths[i]
+            val strokeP = when {
+                !isDrawOn -> 1f
+                drawing.sequentialReplay -> (((inP * totalLen) - cumBefore) / lenI).coerceIn(0f, 1f)
+                else -> inP.coerceIn(0f, 1f)
+            }
+            cumBefore += lenI
+            if (strokeP <= 0.001f) continue
+
+            renderSingleInkStroke(
+                canvas = canvas,
+                clip = clip,
+                stroke = stroke,
+                strokeLen = lenI,
+                strokeP = strokeP,
+                baseWidth = baseStrokeW,
+                clipAlpha = clipAlpha,
+                mapper = mapper,
+                worldTransform = worldTransform,
+                worldScale = worldScale
+            )
+        }
+
+        if (draftStroke != null && draftStroke.points.size >= 2) {
+            val draftLen = InkStrokeMath.computeStrokeLengths(listOf(draftStroke))[0]
+            renderSingleInkStroke(
+                canvas = canvas,
+                clip = clip,
+                stroke = draftStroke,
+                strokeLen = draftLen,
+                strokeP = 1f,
+                baseWidth = baseStrokeW,
+                clipAlpha = clipAlpha,
+                mapper = mapper,
+                worldTransform = worldTransform,
+                worldScale = worldScale
+            )
+        }
+    }
+
+    private fun renderSingleInkStroke(
+        canvas: Canvas,
+        clip: MathClip,
+        stroke: InkStroke,
+        strokeLen: Float,
+        strokeP: Float,
+        baseWidth: Float,
+        clipAlpha: Int,
+        mapper: WorldCoordinateMapper,
+        worldTransform: EvaluatedTransform,
+        worldScale: Float
+    ) {
+        val pts = stroke.points
+        val count = pts.size / 2
+        if (count == 0) return
+
+        val widthPx = (baseWidth * stroke.widthScale.coerceIn(0.4f, 4.0f)).coerceAtLeast(1.5f)
+        val colorInt = stroke.colorHex.toInt()
+        val alphaFactor = clipAlpha / 255f
+
+        if (count == 1) {
+            val p0 = projectWorldPoint(mapper, pts[0], pts[1], 0f, worldTransform, worldScale, clip.z)
+            if (!p0.isVisible) return
+            fillPaint.color = colorInt
+            fillPaint.alpha = clipAlpha
+            canvas.drawCircle(p0.screenX, p0.screenY, widthPx * 0.55f, fillPaint)
+            return
+        }
+
+        ensureInkCapacity(count + 1)
+        val targetLen = strokeLen * strokeP.coerceIn(0f, 1f)
+        var screenCount = 0
+
+        val startPt = projectWorldPoint(mapper, pts[0], pts[1], 0f, worldTransform, worldScale, clip.z)
+        if (startPt.isVisible) {
+            inkScreenX[screenCount] = startPt.screenX
+            inkScreenY[screenCount] = startPt.screenY
+            screenCount++
+        }
+
+        var walked = 0f
+        for (i in 0 until count - 1) {
+            val x0 = pts[i * 2]
+            val y0 = pts[i * 2 + 1]
+            val x1 = pts[(i + 1) * 2]
+            val y1 = pts[(i + 1) * 2 + 1]
+            val segLen = hypot(x1 - x0, y1 - y0)
+
+            if (walked + segLen <= targetLen || strokeP >= 0.999f) {
+                val p = projectWorldPoint(mapper, x1, y1, 0f, worldTransform, worldScale, clip.z)
+                if (p.isVisible) {
+                    inkScreenX[screenCount] = p.screenX
+                    inkScreenY[screenCount] = p.screenY
+                    screenCount++
+                }
+                walked += segLen
+            } else {
+                val frac = if (segLen > 1e-5f) ((targetLen - walked) / segLen).coerceIn(0f, 1f) else 0f
+                val px = x0 + (x1 - x0) * frac
+                val py = y0 + (y1 - y0) * frac
+                val p = projectWorldPoint(mapper, px, py, 0f, worldTransform, worldScale, clip.z)
+                if (p.isVisible) {
+                    inkScreenX[screenCount] = p.screenX
+                    inkScreenY[screenCount] = p.screenY
+                    screenCount++
+                }
+                break
+            }
+        }
+
+        if (screenCount < 2) return
+
+        workPath.reset()
+        workPath.moveTo(inkScreenX[0], inkScreenY[0])
+        if (screenCount == 2) {
+            workPath.lineTo(inkScreenX[1], inkScreenY[1])
+        } else {
+            for (i in 1 until screenCount - 1) {
+                val cx = inkScreenX[i]
+                val cy = inkScreenY[i]
+                val nx = inkScreenX[i + 1]
+                val ny = inkScreenY[i + 1]
+                workPath.quadTo(cx, cy, (cx + nx) * 0.5f, (cy + ny) * 0.5f)
+            }
+            workPath.lineTo(inkScreenX[screenCount - 1], inkScreenY[screenCount - 1])
+        }
+
+        dashedPaint.pathEffect = null
+        dashedPaint.color = colorInt
+        dashedPaint.strokeJoin = Paint.Join.ROUND
+
+        when (stroke.brushStyle) {
+            InkBrushStyle.SMOOTH_INK -> {
+                dashedPaint.strokeCap = Paint.Cap.ROUND
+                dashedPaint.strokeWidth = widthPx
+                dashedPaint.alpha = clipAlpha
+                canvas.drawPath(workPath, dashedPaint)
+            }
+            InkBrushStyle.CHALK -> {
+                dashedPaint.strokeCap = Paint.Cap.ROUND
+                dashedPaint.strokeWidth = widthPx * 1.55f
+                dashedPaint.alpha = (255 * 0.28f * alphaFactor).roundToInt().coerceIn(0, 255)
+                canvas.drawPath(workPath, dashedPaint)
+
+                dashedPaint.strokeWidth = widthPx * 0.95f
+                dashedPaint.alpha = (255 * 0.92f * alphaFactor).roundToInt().coerceIn(0, 255)
+                canvas.drawPath(workPath, dashedPaint)
+
+                dashedPaint.strokeWidth = widthPx * 0.85f
+                dashedPaint.alpha = (255 * 0.45f * alphaFactor).roundToInt().coerceIn(0, 255)
+                dashedPaint.pathEffect = CHALK_DASH_EFFECT
+                canvas.drawPath(workPath, dashedPaint)
+                dashedPaint.pathEffect = null
+            }
+            InkBrushStyle.HIGHLIGHTER -> {
+                dashedPaint.strokeCap = Paint.Cap.SQUARE
+                dashedPaint.strokeWidth = widthPx * 3.2f
+                dashedPaint.alpha = (255 * 0.36f * alphaFactor).roundToInt().coerceIn(0, 255)
+                canvas.drawPath(workPath, dashedPaint)
+            }
+        }
+
+        if (stroke.hasArrowHead && strokeP >= 0.92f && screenCount >= 2) {
+            val tipX = inkScreenX[screenCount - 1]
+            val tipY = inkScreenY[screenCount - 1]
+            var tailX = inkScreenX[screenCount - 2]
+            var tailY = inkScreenY[screenCount - 2]
+            val minTailDist = mapper.pxAt1080p(8f).coerceAtLeast(4f)
+            for (k in screenCount - 2 downTo 0) {
+                if (hypot(tipX - inkScreenX[k], tipY - inkScreenY[k]) >= minTailDist) {
+                    tailX = inkScreenX[k]
+                    tailY = inkScreenY[k]
+                    break
+                }
+            }
+            val angle = atan2((tipY - tailY).toDouble(), (tipX - tailX).toDouble()).toFloat()
+            val wingLen = (widthPx * 3.6f).coerceIn(
+                mapper.pxAt1080p(14f).coerceAtLeast(8f),
+                mapper.pxAt1080p(34f).coerceAtLeast(18f)
+            )
+            val spread = 0.52f
+
+            arrowPath.reset()
+            arrowPath.moveTo(tipX - wingLen * cos(angle - spread), tipY - wingLen * sin(angle - spread))
+            arrowPath.lineTo(tipX, tipY)
+            arrowPath.lineTo(tipX - wingLen * cos(angle + spread), tipY - wingLen * sin(angle + spread))
+
+            dashedPaint.pathEffect = null
+            dashedPaint.strokeCap = Paint.Cap.ROUND
+            dashedPaint.strokeWidth = widthPx
+            dashedPaint.alpha = clipAlpha
+            canvas.drawPath(arrowPath, dashedPaint)
+        }
+    }
+
+    private fun drawSolid3D(
+        canvas: Canvas,
+        clip: MathClip,
+        solid: MathObject.Solid3D,
+        worldTransform: EvaluatedTransform,
+        worldScale: Float,
+        clipLocalTimeSec: Float,
+        inP: Float,
+        isDrawOn: Boolean,
+        clipAlpha: Int,
+        mapper: WorldCoordinateMapper
+    ) {
+        if (inP <= 0.001f || clipAlpha <= 0) return
+
+        val mesh = Solid3DMeshGenerator.getMesh(
+            type = solid.solidType,
+            radius = solid.radius,
+            height = solid.height,
+            secondaryParam = solid.secondaryParam,
+            segments = solid.segments
+        )
+        val vertCount = mesh.vertices.size
+        if (vertCount == 0 || mesh.faces.isEmpty()) return
+        ensureSolidCapacity(vertCount)
+
+        val rx = Math.toRadians(solid.rotXDeg.toDouble())
+        val ry = Math.toRadians(solid.rotYDeg.toDouble())
+        val rzDeg = solid.rotZDeg + solid.autoSpinSpeedDeg * clipLocalTimeSec
+        val rz = Math.toRadians(rzDeg.toDouble())
+
+        val cosX = cos(rx).toFloat(); val sinX = sin(rx).toFloat()
+        val cosY = cos(ry).toFloat(); val sinY = sin(ry).toFloat()
+        val cosZ = cos(rz).toFloat(); val sinZ = sin(rz).toFloat()
+
+        for (i in 0 until vertCount) {
+            val v = mesh.vertices[i]
+            val y1 = v.y * cosX - v.z * sinX
+            val z1 = v.y * sinX + v.z * cosX
+            val x2 = v.x * cosY + z1 * sinY
+            val z2 = -v.x * sinY + z1 * cosY
+            val x3 = x2 * cosZ - y1 * sinZ
+            val y3 = x2 * sinZ + y1 * cosZ
+
+            solidWorldX[i] = x3
+            solidWorldY[i] = y3
+            solidWorldZ[i] = z2
+
+            val p = projectWorldPoint(mapper, x3, y3, z2, worldTransform, worldScale, clip.z)
+            solidProjX[i] = p.screenX
+            solidProjY[i] = p.screenY
+            solidProjDepth[i] = if (mapper.is3DMode) p.depth else -z2
+            solidProjVis[i] = p.isVisible
+        }
+
+        solidVisibleFaces.clear()
+        for (face in mesh.faces) {
+            if (face.size < 3) continue
+            var allVis = true
+            var depthSum = 0f
+            for (idx in face) {
+                if (!solidProjVis[idx]) {
+                    allVis = false
+                    break
+                }
+                depthSum += solidProjDepth[idx]
+            }
+            if (!allVis) continue
+
+            val shade = if (solid.enableLighting) {
+                val i0 = face[0]; val i1 = face[1]; val i2 = face[2]
+                val ux = solidWorldX[i1] - solidWorldX[i0]
+                val uy = solidWorldY[i1] - solidWorldY[i0]
+                val uz = solidWorldZ[i1] - solidWorldZ[i0]
+                val vx = solidWorldX[i2] - solidWorldX[i0]
+                val vy = solidWorldY[i2] - solidWorldY[i0]
+                val vz = solidWorldZ[i2] - solidWorldZ[i0]
+                val nx = uy * vz - uz * vy
+                val ny = uz * vx - ux * vz
+                val nz = ux * vy - uy * vx
+                val nLen = sqrt(nx * nx + ny * ny + nz * nz)
+                if (nLen > 1e-5f) {
+                    val dot = abs((nx * SOLID_LIGHT_X + ny * SOLID_LIGHT_Y + nz * SOLID_LIGHT_Z) / nLen)
+                    0.36f + 0.64f * dot
+                } else {
+                    0.75f
+                }
+            } else {
+                1.0f
+            }
+
+            solidVisibleFaces.add(RenderFace3D(face, depthSum / face.size, shade))
+        }
+
+        if (solidVisibleFaces.isEmpty()) return
+        solidVisibleFaces.sortByDescending { it.avgDepth }
+
+        val faceCountToDraw = if (isDrawOn) {
+            val wireP = (inP / 0.55f).coerceIn(0f, 1f)
+            (solidVisibleFaces.size * wireP).toInt().coerceIn(0, solidVisibleFaces.size)
+        } else {
+            solidVisibleFaces.size
+        }
+        val fillRevealFactor = if (isDrawOn) {
+            ((inP - 0.45f) / 0.55f).coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+
+        val baseColor = clip.color
+        val baseR = Color.red(baseColor)
+        val baseG = Color.green(baseColor)
+        val baseB = Color.blue(baseColor)
+
+        val alphaFrac = clipAlpha / 255f
+        val effectiveFillAlpha = (solid.fillAlpha.coerceIn(0f, 1f) * fillRevealFactor * alphaFrac * 255f)
+            .roundToInt().coerceIn(0, 255)
+        val effectiveWireAlpha = ((if (solid.fillAlpha <= 0.05f) 1.0f else 0.55f) * alphaFrac * 255f)
+            .roundToInt().coerceIn(0, 255)
+
+        val sizeScale = if (mapper.is3DMode) worldScale.coerceIn(0.3f, 4f) else 1f
+        strokePaint.color = solid.wireframeColorHex.toInt()
+        strokePaint.alpha = effectiveWireAlpha
+        strokePaint.strokeWidth = mapper.pxAt1080p((clip.strokeWidthPx.takeIf { it > 0f } ?: 2.4f).coerceIn(1.2f, 5f)) * sizeScale
+        strokePaint.strokeJoin = Paint.Join.ROUND
+        strokePaint.strokeCap = Paint.Cap.ROUND
+
+        for (i in 0 until faceCountToDraw) {
+            val rf = solidVisibleFaces[i]
+            val idxs = rf.indices
+            workPath.reset()
+            workPath.moveTo(solidProjX[idxs[0]], solidProjY[idxs[0]])
+            for (k in 1 until idxs.size) {
+                workPath.lineTo(solidProjX[idxs[k]], solidProjY[idxs[k]])
+            }
+            workPath.close()
+
+            if (effectiveFillAlpha > 2) {
+                val r = (baseR * rf.shade).roundToInt().coerceIn(0, 255)
+                val g = (baseG * rf.shade).roundToInt().coerceIn(0, 255)
+                val b = (baseB * rf.shade).roundToInt().coerceIn(0, 255)
+                fillPaint.color = Color.argb(effectiveFillAlpha, r, g, b)
+                canvas.drawPath(workPath, fillPaint)
+            }
+
+            if (solid.showWireframe || (isDrawOn && fillRevealFactor < 0.99f)) {
+                canvas.drawPath(workPath, strokePaint)
+            }
+        }
+    }
+
     private fun withAlpha(color: Int, alphaFraction: Float): Int {
         val baseAlpha = Color.alpha(color)
         val outAlpha = (baseAlpha * alphaFraction.coerceIn(0f, 1f)).roundToInt().coerceIn(0, 255)
@@ -2107,6 +4311,17 @@ class MathSceneRenderer(
         private const val AXIS_COLOR = 0xFFFFFFFF.toInt()
         private val IDENTITY_TRANSFORM = EvaluatedTransform(0f, 0f, 1f, 0f)
         private val WORD_TOKEN_REGEX = Regex("\\S+|\\s+")
+        private val CHALK_DASH_EFFECT = DashPathEffect(floatArrayOf(6f, 4f, 2f, 3f), 0f)
+        private val SOLID_LIGHT_X: Float
+        private val SOLID_LIGHT_Y: Float
+        private val SOLID_LIGHT_Z: Float
+        init {
+            val lx = 0.45f; val ly = -0.55f; val lz = 0.72f
+            val len = sqrt(lx * lx + ly * ly + lz * lz)
+            SOLID_LIGHT_X = lx / len
+            SOLID_LIGHT_Y = ly / len
+            SOLID_LIGHT_Z = lz / len
+        }
         private val DEFAULT_SLICE_COLORS = intArrayOf(
             MathPalette.BLUE_INT,
             MathPalette.YELLOW_INT,
@@ -2114,6 +4329,11 @@ class MathSceneRenderer(
             MathPalette.RED_INT,
             MathPalette.PURPLE_INT,
             MathPalette.TEAL_INT
+        )
+        private val BASIS_COL_COLORS = intArrayOf(
+            MathPalette.GREEN_INT,
+            MathPalette.RED_INT,
+            MathPalette.BLUE_INT
         )
     }
 }

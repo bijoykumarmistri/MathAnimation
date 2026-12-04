@@ -128,7 +128,12 @@ fun CanvasSelectionOverlay(
             }
 
             // 2. Selected clip bounding box, corner handles, rotation stem & handle
-            if (selectedClip != null && !isCameraSelected && t >= selectedClip.startSec && t <= selectedClip.endSec) {
+            if (selectedClip != null &&
+                !isCameraSelected &&
+                selectedClip.isVisible &&
+                t >= selectedClip.startSec &&
+                t <= selectedClip.endSec
+            ) {
                 val params = ParameterEngine.evaluateParameters(project.parameters, t)
                 val overlayGeometry = CanvasHitTester.computeClipOverlayGeometry(
                     clip = selectedClip,
@@ -147,66 +152,75 @@ fun CanvasSelectionOverlay(
                 val cornerRadius = 5.5.dp.toPx()
                 val rotRadius = 6.5.dp.toPx()
                 val strokeBorder = 1.8.dp.toPx()
+                val outlineColor = if (selectedClip.isLocked) Color(0xFFF59E0B) else AccentPrimary
+                val isLinkedAngleArc = selectedClip.mathObject is com.bkm.mathanimation.model.MathObject.AngleArc &&
+                    selectedClip.mathObject.vectorAClipId.isNotBlank() &&
+                    selectedClip.mathObject.vectorBClipId.isNotBlank()
+                val showHandles = !selectedClip.isLocked &&
+                    selectedClip.mathObject !is com.bkm.mathanimation.model.MathObject.SmartConnector &&
+                    !isLinkedAngleArc
 
                 rotate(
                     degrees = overlayGeometry.rotationDeg,
                     pivot = Offset(overlayGeometry.pivotX, overlayGeometry.pivotY)
                 ) {
                     drawRoundRect(
-                        color = AccentPrimary,
+                        color = outlineColor,
                         topLeft = Offset(rect.left, rect.top),
                         size = Size(rect.width(), rect.height()),
                         cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
                         style = Stroke(width = 1.6.dp.toPx(), pathEffect = dashEffect)
                     )
 
-                    val topCenter = Offset(rect.centerX(), rect.top)
-                    val rotCenter = Offset(rect.centerX(), rect.top - rotationHandleOffsetPx)
+                    if (showHandles) {
+                        val topCenter = Offset(rect.centerX(), rect.top)
+                        val rotCenter = Offset(rect.centerX(), rect.top - rotationHandleOffsetPx)
 
-                    drawLine(
-                        color = AccentPrimary,
-                        start = topCenter,
-                        end = rotCenter,
-                        strokeWidth = 1.5.dp.toPx()
-                    )
+                        drawLine(
+                            color = AccentPrimary,
+                            start = topCenter,
+                            end = rotCenter,
+                            strokeWidth = 1.5.dp.toPx()
+                        )
 
-                    // Top rotation handle
-                    drawCircle(
-                        color = Color.White,
-                        radius = rotRadius,
-                        center = rotCenter
-                    )
-                    drawCircle(
-                        color = AccentPrimary,
-                        radius = rotRadius,
-                        center = rotCenter,
-                        style = Stroke(width = strokeBorder)
-                    )
-                    drawCircle(
-                        color = AccentPrimary,
-                        radius = 2.2.dp.toPx(),
-                        center = rotCenter
-                    )
+                        // Top rotation handle
+                        drawCircle(
+                            color = Color.White,
+                            radius = rotRadius,
+                            center = rotCenter
+                        )
+                        drawCircle(
+                            color = AccentPrimary,
+                            radius = rotRadius,
+                            center = rotCenter,
+                            style = Stroke(width = strokeBorder)
+                        )
+                        drawCircle(
+                            color = AccentPrimary,
+                            radius = 2.2.dp.toPx(),
+                            center = rotCenter
+                        )
 
-                    // 4 Corner scale handles
-                    val cornerBorder = Stroke(width = strokeBorder)
-                    val tl = Offset(rect.left, rect.top)
-                    val tr = Offset(rect.right, rect.top)
-                    val br = Offset(rect.right, rect.bottom)
-                    val bl = Offset(rect.left, rect.bottom)
+                        // 4 Corner scale handles
+                        val cornerBorder = Stroke(width = strokeBorder)
+                        val tl = Offset(rect.left, rect.top)
+                        val tr = Offset(rect.right, rect.top)
+                        val br = Offset(rect.right, rect.bottom)
+                        val bl = Offset(rect.left, rect.bottom)
 
-                    drawCircle(color = Color.White, radius = cornerRadius, center = tl)
-                    drawCircle(color = AccentPrimary, radius = cornerRadius, center = tl, style = cornerBorder)
-                    drawCircle(color = Color.White, radius = cornerRadius, center = tr)
-                    drawCircle(color = AccentPrimary, radius = cornerRadius, center = tr, style = cornerBorder)
-                    drawCircle(color = Color.White, radius = cornerRadius, center = br)
-                    drawCircle(color = AccentPrimary, radius = cornerRadius, center = br, style = cornerBorder)
-                    drawCircle(color = Color.White, radius = cornerRadius, center = bl)
-                    drawCircle(color = AccentPrimary, radius = cornerRadius, center = bl, style = cornerBorder)
+                        drawCircle(color = Color.White, radius = cornerRadius, center = tl)
+                        drawCircle(color = AccentPrimary, radius = cornerRadius, center = tl, style = cornerBorder)
+                        drawCircle(color = Color.White, radius = cornerRadius, center = tr)
+                        drawCircle(color = AccentPrimary, radius = cornerRadius, center = tr, style = cornerBorder)
+                        drawCircle(color = Color.White, radius = cornerRadius, center = br)
+                        drawCircle(color = AccentPrimary, radius = cornerRadius, center = br, style = cornerBorder)
+                        drawCircle(color = Color.White, radius = cornerRadius, center = bl)
+                        drawCircle(color = AccentPrimary, radius = cornerRadius, center = bl, style = cornerBorder)
+                    }
                 }
 
                 // 3. Direct MathVector Start / Tip endpoint rings
-                if (!overlayGeometry.isFormulaLinkedVector) {
+                if (showHandles && !overlayGeometry.isFormulaLinkedVector) {
                     val endpointRadius = 7.dp.toPx()
                     val endpointBorder = Stroke(width = 2.2.dp.toPx())
                     overlayGeometry.vectorStart?.let { s ->

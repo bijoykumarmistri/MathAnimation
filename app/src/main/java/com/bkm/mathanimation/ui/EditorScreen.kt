@@ -29,6 +29,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -59,7 +60,12 @@ import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.AlignHorizontalCenter
+import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.Architecture
+import androidx.compose.material.icons.rounded.AutoFixOff
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.ChevronLeft
@@ -71,9 +77,13 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Functions
+import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NorthEast
@@ -83,6 +93,8 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Tune
@@ -90,7 +102,12 @@ import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ViewInAr
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Waves
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -146,6 +163,8 @@ import com.bkm.mathanimation.data.UpdateCheckState
 import com.bkm.mathanimation.engine.CameraState
 import com.bkm.mathanimation.engine.CanvasHitTester
 import com.bkm.mathanimation.engine.ExpressionCache
+import com.bkm.mathanimation.engine.HierarchyResolver
+import com.bkm.mathanimation.engine.InkStrokeMath
 import com.bkm.mathanimation.engine.KeyframeEvaluator
 import com.bkm.mathanimation.engine.LatexBitmapCache
 import com.bkm.mathanimation.engine.MathSceneRenderer
@@ -155,6 +174,9 @@ import com.bkm.mathanimation.export.ExportFps
 import com.bkm.mathanimation.export.ExportResolution
 import com.bkm.mathanimation.model.AudioClip
 import com.bkm.mathanimation.model.CameraKeyframe
+import com.bkm.mathanimation.model.DrawToolMode
+import com.bkm.mathanimation.model.InkBrushStyle
+import com.bkm.mathanimation.model.InkStroke
 import com.bkm.mathanimation.model.MathClip
 import com.bkm.mathanimation.model.MathObject
 import com.bkm.mathanimation.model.MathParameter
@@ -234,6 +256,11 @@ fun EditorScreen(viewModel: EditorViewModel) {
     val savedProjects by viewModel.savedProjects.collectAsState()
     val appSettings by viewModel.appSettings.collectAsState()
     val updateCheckState by viewModel.updateCheckState.collectAsState()
+    val isDrawMode by viewModel.isDrawMode.collectAsState()
+    val activeDrawTool by viewModel.activeDrawTool.collectAsState()
+    val activeBrushStyle by viewModel.activeBrushStyle.collectAsState()
+    val activeInkColorHex by viewModel.activeInkColorHex.collectAsState()
+    val activeInkWidthScale by viewModel.activeInkWidthScale.collectAsState()
 
     val latexCache = viewModel.latexCache
     val expressionCache = remember { ExpressionCache() }
@@ -453,6 +480,8 @@ fun EditorScreen(viewModel: EditorViewModel) {
                         .padding(bottom = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    val isSketchingNow = isDrawMode && selectedClip?.mathObject is MathObject.FreehandDrawing
+
                     // Canvas Container (10.dp padding, pure framed 16:9 canvas with ZERO overlapping buttons)
                     Box(
                         modifier = Modifier
@@ -469,6 +498,11 @@ fun EditorScreen(viewModel: EditorViewModel) {
                             timeState = timeState,
                             selectedClip = selectedClip,
                             isCameraSelected = isCameraTrackSelected,
+                            isSketchingNow = isSketchingNow,
+                            activeDrawTool = activeDrawTool,
+                            activeBrushStyle = activeBrushStyle,
+                            activeInkColorHex = activeInkColorHex,
+                            activeInkWidthScale = activeInkWidthScale,
                             feedbackPillText = feedbackPillText,
                             canvasBackgroundHex = appSettings.canvasBackgroundHex,
                             preview3DDetailCap = appSettings.preview3DDetailCap,
@@ -488,6 +522,8 @@ fun EditorScreen(viewModel: EditorViewModel) {
                             onOrbitCamera = viewModel::orbitCameraBy,
                             onZoomCamera = viewModel::zoomCameraBy,
                             onPanCamera = viewModel::panCameraBy,
+                            onAddStroke = viewModel::addStrokeToDrawing,
+                            onEraseStroke = viewModel::eraseStrokeFromDrawing,
                             onAutoKeyframeFeedback = { tSec ->
                                 showFeedback(
                                     "◆ Keyframe set at ${String.format(Locale.US, "%.1f", tSec)}s",
@@ -497,64 +533,75 @@ fun EditorScreen(viewModel: EditorViewModel) {
                         )
                     }
 
-                    // Dedicated Stage Transport Strip (36.dp floating pill dock centered directly below canvas)
-                    StageTransportStrip(
-                        project = project,
-                        timeState = timeState,
-                        isPlaying = isPlaying,
-                        selectedClip = selectedClip,
-                        isCameraSelected = isCameraTrackSelected,
-                        isRecordingVoiceover = isRecordingVoiceover,
-                        recordingElapsedSec = recordingElapsedSec,
-                        recordingAmplitude = recordingAmplitude,
-                        onResetToStart = viewModel::resetToStart,
-                        onTogglePlay = viewModel::togglePlay,
-                        onToggleQuickKeyframe = {
-                            val t = timeState.value
-                            if (selectedClip != null) {
-                                val localTime = (t - selectedClip.startTimeSec)
-                                    .coerceIn(0f, selectedClip.durationSec)
-                                val hasKf = selectedClip.keyframes.any {
-                                    abs(it.timeOffsetSec - localTime) <= EditorViewModel.KEYFRAME_TOLERANCE_SEC
-                                }
-                                if (hasKf) {
-                                    viewModel.removeClipKeyframeAt(selectedClip.id, t)
-                                } else {
-                                    val wasEmpty = selectedClip.keyframes.isEmpty()
-                                    viewModel.addOrUpdateClipKeyframe(selectedClip.id, t, null)
-                                    if (wasEmpty) {
-                                        showFeedback(
-                                            "Now scrub timeline & drag object on screen to animate!",
-                                            2500L
+                    // Dedicated Stage Transport Strip OR Draw Mode Toolbar
+                    if (isSketchingNow && selectedClip != null) {
+                        DrawModeToolbar(
+                            activeDrawTool = activeDrawTool,
+                            canUndoStroke = (selectedClip.mathObject as? MathObject.FreehandDrawing)
+                                ?.strokes?.isNotEmpty() == true,
+                            onSelectTool = viewModel::setDrawTool,
+                            onUndoStroke = { viewModel.undoLastStroke(selectedClip.id) },
+                            onDoneDrawing = viewModel::exitDrawMode
+                        )
+                    } else {
+                        StageTransportStrip(
+                            project = project,
+                            timeState = timeState,
+                            isPlaying = isPlaying,
+                            selectedClip = selectedClip,
+                            isCameraSelected = isCameraTrackSelected,
+                            isRecordingVoiceover = isRecordingVoiceover,
+                            recordingElapsedSec = recordingElapsedSec,
+                            recordingAmplitude = recordingAmplitude,
+                            onResetToStart = viewModel::resetToStart,
+                            onTogglePlay = viewModel::togglePlay,
+                            onToggleQuickKeyframe = {
+                                val t = timeState.value
+                                if (selectedClip != null) {
+                                    val localTime = (t - selectedClip.startTimeSec)
+                                        .coerceIn(0f, selectedClip.durationSec)
+                                    val hasKf = selectedClip.keyframes.any {
+                                        abs(it.timeOffsetSec - localTime) <= EditorViewModel.KEYFRAME_TOLERANCE_SEC
+                                    }
+                                    if (hasKf) {
+                                        viewModel.removeClipKeyframeAt(selectedClip.id, t)
+                                    } else {
+                                        val wasEmpty = selectedClip.keyframes.isEmpty()
+                                        viewModel.addOrUpdateClipKeyframe(selectedClip.id, t, null)
+                                        if (wasEmpty) {
+                                            showFeedback(
+                                                "Now scrub timeline & drag object on screen to animate!",
+                                                2500L
+                                            )
+                                        }
+                                    }
+                                } else if (isCameraTrackSelected) {
+                                    val hasKf = project.cameraKeyframes.any {
+                                        abs(it.timeSec - t) <= EditorViewModel.KEYFRAME_TOLERANCE_SEC
+                                    }
+                                    if (hasKf) {
+                                        viewModel.removeCameraKeyframeAt(t)
+                                    } else {
+                                        val cam = viewModel.getEffectiveCamera(t)
+                                        viewModel.addOrUpdateCameraKeyframe(
+                                            timeSec = t,
+                                            centerX = cam.centerX,
+                                            centerY = cam.centerY,
+                                            zoom = cam.zoom,
+                                            pitchDeg = cam.pitchDeg,
+                                            yawDeg = cam.yawDeg,
+                                            perspectiveStrength = cam.perspectiveStrength
                                         )
                                     }
                                 }
-                            } else if (isCameraTrackSelected) {
-                                val hasKf = project.cameraKeyframes.any {
-                                    abs(it.timeSec - t) <= EditorViewModel.KEYFRAME_TOLERANCE_SEC
-                                }
-                                if (hasKf) {
-                                    viewModel.removeCameraKeyframeAt(t)
-                                } else {
-                                    val cam = viewModel.getEffectiveCamera(t)
-                                    viewModel.addOrUpdateCameraKeyframe(
-                                        timeSec = t,
-                                        centerX = cam.centerX,
-                                        centerY = cam.centerY,
-                                        zoom = cam.zoom,
-                                        pitchDeg = cam.pitchDeg,
-                                        yawDeg = cam.yawDeg,
-                                        perspectiveStrength = cam.perspectiveStrength
-                                    )
-                                }
-                            }
-                        },
-                        onPrevKeyframe = viewModel::jumpToPreviousKeyframe,
-                        onNextKeyframe = viewModel::jumpToNextKeyframe,
-                        onResetCameraView = viewModel::resetCameraView,
-                        onEnterFullscreen = { isFullscreenPreview = true },
-                        onStopVoiceover = onVoiceoverClick
-                    )
+                            },
+                            onPrevKeyframe = viewModel::jumpToPreviousKeyframe,
+                            onNextKeyframe = viewModel::jumpToNextKeyframe,
+                            onResetCameraView = viewModel::resetCameraView,
+                            onEnterFullscreen = { isFullscreenPreview = true },
+                            onStopVoiceover = onVoiceoverClick
+                        )
+                    }
                 }
 
                 // Right — Collapsible Context Panel (Tool Deck OR Inspector)
@@ -627,6 +674,26 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                                 viewModel.removeTextMorphStage(clip.id, idx)
                                             },
                                             onBeginSliderEdit = viewModel::beginGestureEdit,
+                                            onCommitSliderEdit = viewModel::commitGestureEdit,
+                                            hapticFeedbackEnabled = appSettings.hapticFeedbackEnabled,
+                                            onEnable3DMode = { viewModel.set3DMode(true) },
+                                            onToggleVisibility = { viewModel.toggleClipVisibility(clip.id) },
+                                            onToggleLock = { viewModel.toggleClipLock(clip.id) },
+                                            onSendBackward = { viewModel.sendClipBackward(clip.id) },
+                                            onBringForward = { viewModel.bringClipForward(clip.id) },
+                                            onSetParent = { parentId -> viewModel.setClipParent(clip.id, parentId) },
+                                            onSetFollowPath = { pathId -> viewModel.setClipFollowPath(clip.id, pathId) },
+                                            isDrawMode = isDrawMode,
+                                            activeBrushStyle = activeBrushStyle,
+                                            activeInkColorHex = activeInkColorHex,
+                                            activeInkWidthScale = activeInkWidthScale,
+                                            onEnterDrawMode = viewModel::enterDrawMode,
+                                            onExitDrawMode = viewModel::exitDrawMode,
+                                            onSetBrushStyle = viewModel::setBrushStyle,
+                                            onSetInkColorHex = viewModel::setInkColorHex,
+                                            onSetInkWidthScale = viewModel::setInkWidthScale,
+                                            onUndoLastStroke = viewModel::undoLastStroke,
+                                            onClearAllStrokes = viewModel::clearAllStrokes,
                                             onDuplicate = viewModel::duplicateSelectedClip,
                                             onDelete = viewModel::deleteSelectedClip,
                                             onClose = { viewModel.selectClip(null) }
@@ -657,6 +724,8 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                         onPrevKeyframe = viewModel::jumpToPreviousKeyframe,
                                         onNextKeyframe = viewModel::jumpToNextKeyframe,
                                         onBeginSliderEdit = viewModel::beginGestureEdit,
+                                        onCommitSliderEdit = viewModel::commitGestureEdit,
+                                        hapticFeedbackEnabled = appSettings.hapticFeedbackEnabled,
                                         onClose = viewModel::deselectAll
                                     )
                                 }
@@ -682,6 +751,8 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                             onNextKeyframe = viewModel::jumpToNextKeyframe,
                                             onDelete = { viewModel.deleteParameter(param.id) },
                                             onBeginSliderEdit = viewModel::beginGestureEdit,
+                                            onCommitSliderEdit = viewModel::commitGestureEdit,
+                                            hapticFeedbackEnabled = appSettings.hapticFeedbackEnabled,
                                             onClose = viewModel::deselectAll
                                         )
                                     }
@@ -693,6 +764,8 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                             audioClip = audio,
                                             onUpdateClip = viewModel::updateAudioClip,
                                             onBeginSliderEdit = viewModel::beginGestureEdit,
+                                            onCommitSliderEdit = viewModel::commitGestureEdit,
+                                            hapticFeedbackEnabled = appSettings.hapticFeedbackEnabled,
                                             onDuplicate = viewModel::duplicateSelectedAudioClip,
                                             onDelete = viewModel::deleteSelectedAudioClip,
                                             onClose = { viewModel.selectAudioClip(null) }
@@ -1085,6 +1158,11 @@ private fun PreviewStage(
     timeState: State<Float>,
     selectedClip: MathClip?,
     isCameraSelected: Boolean,
+    isSketchingNow: Boolean,
+    activeDrawTool: DrawToolMode,
+    activeBrushStyle: InkBrushStyle,
+    activeInkColorHex: Long,
+    activeInkWidthScale: Float,
     feedbackPillText: String?,
     canvasBackgroundHex: Long,
     preview3DDetailCap: Int,
@@ -1098,6 +1176,8 @@ private fun PreviewStage(
     onOrbitCamera: (deltaYawDeg: Float, deltaPitchDeg: Float) -> Unit,
     onZoomCamera: (scaleFactor: Float) -> Unit,
     onPanCamera: (dxWorld: Float, dyWorld: Float) -> Unit,
+    onAddStroke: (String, InkStroke) -> Unit,
+    onEraseStroke: (String, String) -> Unit,
     onAutoKeyframeFeedback: (Float) -> Unit
 ) {
     val density = LocalDensity.current
@@ -1107,10 +1187,25 @@ private fun PreviewStage(
     val rotHandleOffsetPx = with(density) { 28.dp.toPx() }
 
     var hudState by remember { mutableStateOf(GestureHudState()) }
+    var activeDraftStroke by remember { mutableStateOf<InkStroke?>(null) }
+    val draftPoints = remember { mutableListOf<Float>() }
+    var dragStartLocal by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+
+    LaunchedEffect(isSketchingNow, selectedClip?.id) {
+        if (!isSketchingNow) {
+            activeDraftStroke = null
+            dragStartLocal = null
+            draftPoints.clear()
+        }
+    }
 
     val latestProject by rememberUpdatedState(project)
     val latestSelectedClip by rememberUpdatedState(selectedClip)
     val latestCameraSelected by rememberUpdatedState(isCameraSelected)
+    val latestDrawTool by rememberUpdatedState(activeDrawTool)
+    val latestBrushStyle by rememberUpdatedState(activeBrushStyle)
+    val latestInkColorHex by rememberUpdatedState(activeInkColorHex)
+    val latestInkWidthScale by rememberUpdatedState(activeInkWidthScale)
     val latestOnSelectClip by rememberUpdatedState(onSelectClip)
     val latestOnDeselectAll by rememberUpdatedState(onDeselectAll)
     val latestOnBeginGestureEdit by rememberUpdatedState(onBeginGestureEdit)
@@ -1121,6 +1216,8 @@ private fun PreviewStage(
     val latestOnOrbitCamera by rememberUpdatedState(onOrbitCamera)
     val latestOnZoomCamera by rememberUpdatedState(onZoomCamera)
     val latestOnPanCamera by rememberUpdatedState(onPanCamera)
+    val latestOnAddStroke by rememberUpdatedState(onAddStroke)
+    val latestOnEraseStroke by rememberUpdatedState(onEraseStroke)
     val latestOnAutoKeyframeFeedback by rememberUpdatedState(onAutoKeyframeFeedback)
 
     BoxWithConstraints(
@@ -1135,27 +1232,194 @@ private fun PreviewStage(
             Modifier.fillMaxWidth().aspectRatio(aspect, matchHeightConstraintsFirst = false)
         }
 
-        Box(
-            modifier = fitModifier
-                .clip(RoundedCornerShape(10.dp))
-                .border(1.dp, CanvasBezel, RoundedCornerShape(10.dp))
-                .background(Color(canvasBackgroundHex))
-        ) {
-            // Exact 16:9 Canvas with Unified Multi-Touch Pointer Input
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val w = size.width
-                            val h = size.height
-                            if (w <= 0 || h <= 0) return@awaitEachGesture
+        val canvasBorder = if (isSketchingNow) {
+            BorderStroke(2.dp, MathPalette.Blue)
+        } else {
+            BorderStroke(1.dp, CanvasBezel)
+        }
 
-                            val proj = latestProject
-                            val t = timeState.value
-                            val selClip = latestSelectedClip?.takeIf {
-                                t >= it.startSec && t <= it.endSec
+        val canvasGestureModifier = if (isSketchingNow && selectedClip != null) {
+            Modifier.pointerInput(selectedClip.id, isSketchingNow, activeDrawTool) {
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        val w = size.width
+                        val h = size.height
+                        if (w <= 0 || h <= 0) return@detectDragGestures
+                        val t = timeState.value
+                        val proj = latestProject
+                        val sel = latestSelectedClip ?: return@detectDragGestures
+                        val params = ParameterEngine.evaluateParameters(proj.parameters, t)
+                        val clipMap = proj.clips.associateBy { it.id }
+                        val worldTransform = HierarchyResolver.resolveWorldTransform(
+                            clip = sel,
+                            clipMap = clipMap,
+                            timeSec = t,
+                            t = t.toDouble(),
+                            params = params,
+                            expressionCache = expressionCache
+                        ).toEvaluatedTransform()
+                        val cam = KeyframeEvaluator.evaluateCamera(
+                            proj.cameraKeyframes,
+                            t,
+                            CameraState(
+                                centerX = proj.cameraCenterX,
+                                centerY = proj.cameraCenterY,
+                                zoom = proj.cameraZoom,
+                                pitchDeg = proj.cameraPitchDeg,
+                                yawDeg = proj.cameraYawDeg,
+                                perspectiveStrength = proj.cameraPerspectiveStrength
+                            )
+                        )
+                        val mapper = WorldCoordinateMapper(w, h, cam, is3DMode = proj.is3DMode)
+                        val (wx, wy) = mapper.screenToWorldOnXYPlane(offset.x, offset.y)
+                        val (lx, ly) = InkStrokeMath.worldToClipLocal(wx, wy, worldTransform)
+
+                        when (latestDrawTool) {
+                            DrawToolMode.ERASER -> {
+                                val drawing = sel.mathObject as? MathObject.FreehandDrawing ?: return@detectDragGestures
+                                InkStrokeMath.hitTestStroke(lx, ly, drawing.strokes)?.let { hitId ->
+                                    latestOnEraseStroke(sel.id, hitId)
+                                }
+                            }
+                            DrawToolMode.FREEHAND -> {
+                                draftPoints.clear()
+                                InkStrokeMath.appendFilteredPoint(draftPoints, lx, ly)
+                                activeDraftStroke = InkStroke(
+                                    points = draftPoints.toList(),
+                                    colorHex = latestInkColorHex,
+                                    widthScale = latestInkWidthScale,
+                                    brushStyle = latestBrushStyle
+                                )
+                            }
+                            DrawToolMode.STRAIGHT_LINE, DrawToolMode.ARROW -> {
+                                dragStartLocal = lx to ly
+                                activeDraftStroke = InkStroke(
+                                    points = listOf(lx, ly, lx, ly),
+                                    colorHex = latestInkColorHex,
+                                    widthScale = latestInkWidthScale,
+                                    brushStyle = latestBrushStyle,
+                                    hasArrowHead = latestDrawTool == DrawToolMode.ARROW
+                                )
+                            }
+                        }
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        val w = size.width
+                        val h = size.height
+                        if (w <= 0 || h <= 0) return@detectDragGestures
+                        val t = timeState.value
+                        val proj = latestProject
+                        val sel = latestSelectedClip ?: return@detectDragGestures
+                        val params = ParameterEngine.evaluateParameters(proj.parameters, t)
+                        val clipMap = proj.clips.associateBy { it.id }
+                        val worldTransform = HierarchyResolver.resolveWorldTransform(
+                            clip = sel,
+                            clipMap = clipMap,
+                            timeSec = t,
+                            t = t.toDouble(),
+                            params = params,
+                            expressionCache = expressionCache
+                        ).toEvaluatedTransform()
+                        val cam = KeyframeEvaluator.evaluateCamera(
+                            proj.cameraKeyframes,
+                            t,
+                            CameraState(
+                                centerX = proj.cameraCenterX,
+                                centerY = proj.cameraCenterY,
+                                zoom = proj.cameraZoom,
+                                pitchDeg = proj.cameraPitchDeg,
+                                yawDeg = proj.cameraYawDeg,
+                                perspectiveStrength = proj.cameraPerspectiveStrength
+                            )
+                        )
+                        val mapper = WorldCoordinateMapper(w, h, cam, is3DMode = proj.is3DMode)
+                        val (wx, wy) = mapper.screenToWorldOnXYPlane(change.position.x, change.position.y)
+                        val (lx, ly) = InkStrokeMath.worldToClipLocal(wx, wy, worldTransform)
+
+                        when (latestDrawTool) {
+                            DrawToolMode.ERASER -> {
+                                val drawing = sel.mathObject as? MathObject.FreehandDrawing ?: return@detectDragGestures
+                                InkStrokeMath.hitTestStroke(lx, ly, drawing.strokes)?.let { hitId ->
+                                    latestOnEraseStroke(sel.id, hitId)
+                                }
+                            }
+                            DrawToolMode.FREEHAND -> {
+                                InkStrokeMath.appendFilteredPoint(draftPoints, lx, ly)
+                                activeDraftStroke = activeDraftStroke?.copy(points = draftPoints.toList())
+                            }
+                            DrawToolMode.STRAIGHT_LINE, DrawToolMode.ARROW -> {
+                                val (sx, sy) = dragStartLocal ?: return@detectDragGestures
+                                activeDraftStroke = activeDraftStroke?.copy(points = listOf(sx, sy, lx, ly))
+                            }
+                        }
+                    },
+                    onDragEnd = {
+                        val sel = latestSelectedClip
+                        val finished = activeDraftStroke
+                        activeDraftStroke = null
+                        dragStartLocal = null
+                        if (sel != null && finished != null && finished.points.size >= 2) {
+                            val drawing = sel.mathObject as? MathObject.FreehandDrawing
+                            val finalPts = if (latestDrawTool == DrawToolMode.FREEHAND) {
+                                InkStrokeMath.smoothStrokePoints(
+                                    rawPoints = finished.points,
+                                    iterations = 2,
+                                    strength = drawing?.smoothingStrength ?: 0.6f
+                                )
+                            } else {
+                                finished.points
+                            }
+                            latestOnAddStroke(sel.id, finished.copy(points = finalPts))
+                        }
+                        draftPoints.clear()
+                    },
+                    onDragCancel = {
+                        activeDraftStroke = null
+                        dragStartLocal = null
+                        draftPoints.clear()
+                    }
+                )
+            }
+        } else {
+            Modifier.pointerInput(isSketchingNow) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 0 || h <= 0) return@awaitEachGesture
+
+                    val proj = latestProject
+                    val t = timeState.value
+                    val selClip = latestSelectedClip?.takeIf {
+                        t >= it.startSec && t <= it.endSec && it.isVisible && !it.isLocked
+                    }
+                            val params = ParameterEngine.evaluateParameters(proj.parameters, t)
+                            val usesHierarchyOrPath = selClip != null &&
+                                (selClip.parentClipId.isNotBlank() || selClip.followPathClipId.isNotBlank())
+                            val gestureClipMap = if (usesHierarchyOrPath) {
+                                proj.clips.associateBy { it.id }
+                            } else {
+                                emptyMap()
+                            }
+                            fun dispatchWorldTransform(wx: Float, wy: Float, wScale: Float, wRot: Float) {
+                                if (usesHierarchyOrPath && selClip != null) {
+                                    val local = HierarchyResolver.worldToLocalTransform(
+                                        worldX = wx,
+                                        worldY = wy,
+                                        worldScale = wScale,
+                                        worldRotationDeg = wRot,
+                                        clip = selClip,
+                                        clipMap = gestureClipMap,
+                                        timeSec = t,
+                                        t = t.toDouble(),
+                                        params = params,
+                                        expressionCache = expressionCache
+                                    )
+                                    latestOnUpdateTransform(local.x, local.y, local.scale, local.rotationDeg)
+                                } else {
+                                    latestOnUpdateTransform(wx, wy, wScale, wRot)
+                                }
                             }
                             val camSel = latestCameraSelected
                             val startCam = KeyframeEvaluator.evaluateCamera(
@@ -1171,7 +1435,6 @@ private fun PreviewStage(
                                 )
                             )
                             val startMapper = WorldCoordinateMapper(w, h, startCam, is3DMode = proj.is3DMode)
-                            val params = ParameterEngine.evaluateParameters(proj.parameters, t)
                             val ox = startMapper.worldToScreenX(0f)
                             val oy = startMapper.worldToScreenY(0f)
                             val downWorldXY = startMapper.screenToWorldOnXYPlane(down.position.x, down.position.y)
@@ -1189,6 +1452,10 @@ private fun PreviewStage(
                                     rotationHandleOffsetPx = rotHandleOffsetPx
                                 )
                             } else null
+
+                            val isLockedAngleArc = (selClip?.mathObject as? MathObject.AngleArc)?.let { arc ->
+                                arc.vectorAClipId.isNotBlank() && arc.vectorBClipId.isNotBlank()
+                            } ?: false
 
                             var initialCandidate = CanvasGestureMode.UNDECIDED
                             var isNearClip = false
@@ -1210,9 +1477,11 @@ private fun PreviewStage(
                                         !startGeom.isFormulaLinkedVector &&
                                         hypot(dxStart - startGeom.vectorEnd.x, dyStart - startGeom.vectorEnd.y) <= handleHitRadiusPx ->
                                         CanvasGestureMode.VECTOR_END
-                                    hypot(dxStart - startGeom.rotationHandle.x, dyStart - startGeom.rotationHandle.y) <= handleHitRadiusPx ->
+                                    !isLockedAngleArc &&
+                                        hypot(dxStart - startGeom.rotationHandle.x, dyStart - startGeom.rotationHandle.y) <= handleHitRadiusPx ->
                                         CanvasGestureMode.ROTATE_HANDLE
-                                    corners.any { c -> hypot(dxStart - c.x, dyStart - c.y) <= handleHitRadiusPx } ->
+                                    !isLockedAngleArc &&
+                                        corners.any { c -> hypot(dxStart - c.x, dyStart - c.y) <= handleHitRadiusPx } ->
                                         CanvasGestureMode.SCALE_CORNER
                                     else -> {
                                         isNearClip = CanvasHitTester.isTapNearClip(
@@ -1414,7 +1683,7 @@ private fun PreviewStage(
                                                     startGeom.localCenterWorldX,
                                                     startGeom.localCenterWorldY
                                                 )
-                                                latestOnUpdateTransform(newTx, newTy, startTf.scale, snappedRot)
+                                                dispatchWorldTransform(newTx, newTy, startTf.scale, snappedRot)
                                                 didMutate = true
                                                 hudState = GestureHudState(
                                                     isActive = true,
@@ -1441,7 +1710,7 @@ private fun PreviewStage(
                                                     startGeom.localCenterWorldX,
                                                     startGeom.localCenterWorldY
                                                 )
-                                                latestOnUpdateTransform(newTx, newTy, newScale, startTf.rotationDeg)
+                                                dispatchWorldTransform(newTx, newTy, newScale, startTf.rotationDeg)
                                                 didMutate = true
                                                 hudState = GestureHudState(
                                                     isActive = true,
@@ -1477,7 +1746,7 @@ private fun PreviewStage(
                                                     startGeom.localCenterWorldX,
                                                     startGeom.localCenterWorldY
                                                 )
-                                                latestOnUpdateTransform(newTx, newTy, startTf.scale, startTf.rotationDeg)
+                                                dispatchWorldTransform(newTx, newTy, startTf.scale, startTf.rotationDeg)
                                                 didMutate = true
                                                 hudState = GestureHudState(
                                                     isActive = true,
@@ -1506,7 +1775,7 @@ private fun PreviewStage(
                                                     startGeom.localCenterWorldX,
                                                     startGeom.localCenterWorldY
                                                 )
-                                                latestOnUpdateTransform(newTx, newTy, curScale, curRotDeg)
+                                                dispatchWorldTransform(newTx, newTy, curScale, curRotDeg)
                                                 didMutate = true
                                                 hudState = GestureHudState(
                                                     isActive = true,
@@ -1625,6 +1894,19 @@ private fun PreviewStage(
                             }
                         }
                     }
+        }
+
+        Box(
+            modifier = fitModifier
+                .clip(RoundedCornerShape(10.dp))
+                .border(canvasBorder, RoundedCornerShape(10.dp))
+                .background(Color(canvasBackgroundHex))
+        ) {
+            // Exact 16:9 Canvas with Draw Mode or Multi-Touch Pointer Input
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(canvasGestureModifier)
             ) {
                 drawIntoCanvas { canvas ->
                     renderer.renderFrame(
@@ -1634,7 +1916,9 @@ private fun PreviewStage(
                         project = project,
                         timeSec = timeState.value,
                         backgroundColorHex = canvasBackgroundHex,
-                        surface3DDetailCap = preview3DDetailCap
+                        surface3DDetailCap = preview3DDetailCap,
+                        draftClipId = if (isSketchingNow) selectedClip?.id else null,
+                        draftStroke = if (isSketchingNow) activeDraftStroke else null
                     )
                 }
             }
@@ -1642,7 +1926,7 @@ private fun PreviewStage(
             // Preview-only Selection Overlay, Snap Guidelines, Live HUD & Feedback Toast
             CanvasSelectionOverlay(
                 project = project,
-                selectedClip = selectedClip,
+                selectedClip = if (isSketchingNow) null else selectedClip,
                 isCameraSelected = isCameraSelected,
                 timeState = timeState,
                 latexCache = latexCache,
@@ -1663,6 +1947,81 @@ private fun PreviewStage(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .padding(horizontal = 24.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawModeToolbar(
+    activeDrawTool: DrawToolMode,
+    canUndoStroke: Boolean,
+    onSelectTool: (DrawToolMode) -> Unit,
+    onUndoStroke: () -> Unit,
+    onDoneDrawing: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = CardSurface,
+        border = BorderStroke(0.5.dp, MathPalette.Blue.copy(alpha = 0.6f)),
+        modifier = Modifier.height(36.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            val tools = listOf(
+                Triple(DrawToolMode.FREEHAND, Icons.Rounded.Gesture, "Freehand"),
+                Triple(DrawToolMode.STRAIGHT_LINE, Icons.Rounded.HorizontalRule, "Line"),
+                Triple(DrawToolMode.ARROW, Icons.Rounded.NorthEast, "Arrow"),
+                Triple(DrawToolMode.ERASER, Icons.Rounded.AutoFixOff, "Eraser")
+            )
+            tools.forEach { (mode, icon, label) ->
+                val selected = activeDrawTool == mode
+                IconButton(
+                    onClick = { onSelectTool(mode) },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = if (selected) MathPalette.Blue else TextSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+            IconButton(
+                onClick = onUndoStroke,
+                enabled = canUndoStroke,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Undo,
+                    contentDescription = "Undo Stroke",
+                    tint = if (canUndoStroke) TextPrimary else TextMuted,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Button(
+                onClick = onDoneDrawing,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AccentPrimary,
+                    contentColor = AccentPrimaryOnDark
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                modifier = Modifier.height(26.dp)
+            ) {
+                Text(
+                    text = "✓ Done Drawing",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
                 )
             }
         }
@@ -2319,7 +2678,22 @@ private fun ToolDeckPanel(
             DeckItem.ClipItem(ClipAddType.VECTOR, "Vector", Icons.Rounded.NorthEast, MathPalette.Red),
             DeckItem.ClipItem(ClipAddType.SHAPE, "Shape", Icons.Rounded.Category, MathPalette.Purple),
             DeckItem.ClipItem(ClipAddType.TANGENT, "Tangent", Icons.Rounded.Timeline, MathPalette.Yellow),
-            DeckItem.ClipItem(ClipAddType.INTEGRAL, "Integral Area", Icons.Rounded.Layers, MathPalette.Teal)
+            DeckItem.ClipItem(ClipAddType.INTEGRAL, "Integral Area", Icons.Rounded.Layers, MathPalette.Teal),
+            DeckItem.ClipItem(ClipAddType.SMART_CONNECTOR, "Connector", Icons.Rounded.Link, MathPalette.Blue),
+            DeckItem.ClipItem(ClipAddType.PARAMETRIC, "Parametric", Icons.Rounded.Gesture, MathPalette.Teal),
+            DeckItem.ClipItem(ClipAddType.ANGLE_ARC, "Angle Arc", Icons.Rounded.Architecture, MathPalette.Yellow),
+            DeckItem.ClipItem(ClipAddType.NUMBER_LINE, "Number Line", Icons.Rounded.Straighten, MathPalette.Blue),
+            DeckItem.ClipItem(ClipAddType.MATRIX_TABLE, "Matrix / Table", Icons.Rounded.TableChart, MathPalette.Teal),
+            DeckItem.ClipItem(ClipAddType.FREEHAND_DRAWING, "Sketch / Chalk", Icons.Rounded.Brush, MathPalette.Yellow),
+            DeckItem.ClipItem(ClipAddType.SOLID_3D, "3D Shape", Icons.Rounded.ViewInAr, MathPalette.Blue)
+        )
+    }
+
+    val physicsSimItems = remember {
+        listOf(
+            DeckItem.ClipItem(ClipAddType.DYNAMICAL_SYSTEM, "Chaos / ODE", Icons.Rounded.AllInclusive, MathPalette.Red),
+            DeckItem.ClipItem(ClipAddType.VECTOR_FIELD, "Vector Field", Icons.Rounded.Air, MathPalette.Teal),
+            DeckItem.ClipItem(ClipAddType.WAVE_INTERFERENCE, "Double-Slit", Icons.Rounded.Waves, MathPalette.Blue)
         )
     }
 
@@ -2380,6 +2754,21 @@ private fun ToolDeckPanel(
 
             DeckGridSection(
                 items = visualItems,
+                onItemClick = { item ->
+                    if (item is DeckItem.ClipItem) onAddClip(item.type)
+                }
+            )
+
+            Text(
+                text = "Physics & Simulations",
+                color = TextSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+
+            DeckGridSection(
+                items = physicsSimItems,
                 onItemClick = { item ->
                     if (item is DeckItem.ClipItem) onAddClip(item.type)
                 }
@@ -4106,15 +4495,35 @@ private fun TimelineClipBlock(
                 .background(accentColor)
         )
 
+        val blockAlpha = if (clip.isVisible) 1f else 0.42f
         Row(
             modifier = Modifier
                 .fillMaxSize()
+                .alpha(blockAlpha)
                 .padding(
                     start = if (isSelected) TRIM_HANDLE_WIDTH + 4.dp else 10.dp,
                     end = if (isSelected) TRIM_HANDLE_WIDTH + 4.dp else 8.dp
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (clip.isLocked) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = "Locked",
+                    tint = Color(0xFFF59E0B),
+                    modifier = Modifier.size(12.dp)
+                )
+                Spacer(Modifier.width(3.dp))
+            }
+            if (!clip.isVisible) {
+                Icon(
+                    imageVector = Icons.Rounded.VisibilityOff,
+                    contentDescription = "Hidden",
+                    tint = Color(0xFF94A3B8),
+                    modifier = Modifier.size(12.dp)
+                )
+                Spacer(Modifier.width(3.dp))
+            }
             Icon(
                 imageVector = iconForObject(clip.mathObject),
                 contentDescription = null,
@@ -4227,4 +4636,14 @@ private fun iconForObject(obj: MathObject): ImageVector = when (obj) {
     is MathObject.GeometricShape -> Icons.Rounded.Category
     is MathObject.TangentSecantLine -> Icons.Rounded.Timeline
     is MathObject.RiemannIntegral -> Icons.Rounded.Layers
+    is MathObject.DynamicalSystem -> Icons.Rounded.AllInclusive
+    is MathObject.VectorField -> Icons.Rounded.Air
+    is MathObject.WaveInterferenceField -> Icons.Rounded.Waves
+    is MathObject.SmartConnector -> Icons.Rounded.Link
+    is MathObject.ParametricCurve -> Icons.Rounded.Gesture
+    is MathObject.AngleArc -> Icons.Rounded.Architecture
+    is MathObject.NumberLine -> Icons.Rounded.Straighten
+    is MathObject.MathMatrixTable -> Icons.Rounded.TableChart
+    is MathObject.FreehandDrawing -> Icons.Rounded.Brush
+    is MathObject.Solid3D -> Icons.Rounded.ViewInAr
 }

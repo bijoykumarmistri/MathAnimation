@@ -19,6 +19,7 @@ import com.bkm.mathanimation.data.SavedProjectMeta
 import com.bkm.mathanimation.data.SceneTemplate
 import com.bkm.mathanimation.data.UpdateCheckState
 import com.bkm.mathanimation.engine.CameraState
+import com.bkm.mathanimation.engine.HierarchyResolver
 import com.bkm.mathanimation.engine.KeyframeEvaluator
 import com.bkm.mathanimation.engine.LatexBitmapCache
 import com.bkm.mathanimation.engine.ParameterEngine
@@ -28,8 +29,12 @@ import com.bkm.mathanimation.export.VideoExporter
 import com.bkm.mathanimation.model.AnimationType
 import com.bkm.mathanimation.model.AudioClip
 import com.bkm.mathanimation.model.CameraKeyframe
+import com.bkm.mathanimation.model.DrawToolMode
 import com.bkm.mathanimation.model.EasingType
 import com.bkm.mathanimation.model.EquationStage
+import com.bkm.mathanimation.model.InkBrushStyle
+import com.bkm.mathanimation.model.InkStroke
+import com.bkm.mathanimation.model.IntegralStyle
 import com.bkm.mathanimation.model.MathClip
 import com.bkm.mathanimation.model.MathObject
 import com.bkm.mathanimation.model.MathParameter
@@ -67,7 +72,17 @@ enum class ClipAddType(val label: String) {
     VECTOR("Vector"),
     SHAPE("Shape"),
     TANGENT("Tangent"),
-    INTEGRAL("Integral")
+    INTEGRAL("Integral"),
+    DYNAMICAL_SYSTEM("Chaos / ODE"),
+    VECTOR_FIELD("Vector Field"),
+    WAVE_INTERFERENCE("Double-Slit"),
+    SMART_CONNECTOR("Connector"),
+    PARAMETRIC("Parametric"),
+    ANGLE_ARC("Angle Arc"),
+    NUMBER_LINE("Number Line"),
+    MATRIX_TABLE("Matrix / Table"),
+    FREEHAND_DRAWING("Sketch / Chalk"),
+    SOLID_3D("3D Shape")
 }
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
@@ -105,6 +120,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _selectedParameterId = MutableStateFlow<String?>(null)
     val selectedParameterId: StateFlow<String?> = _selectedParameterId.asStateFlow()
+
+    private val _isDrawMode = MutableStateFlow(false)
+    val isDrawMode: StateFlow<Boolean> = _isDrawMode.asStateFlow()
+
+    private val _activeDrawTool = MutableStateFlow(DrawToolMode.FREEHAND)
+    val activeDrawTool: StateFlow<DrawToolMode> = _activeDrawTool.asStateFlow()
+
+    private val _activeBrushStyle = MutableStateFlow(InkBrushStyle.SMOOTH_INK)
+    val activeBrushStyle: StateFlow<InkBrushStyle> = _activeBrushStyle.asStateFlow()
+
+    private val _activeInkColorHex = MutableStateFlow(MathPalette.YELLOW_HEX)
+    val activeInkColorHex: StateFlow<Long> = _activeInkColorHex.asStateFlow()
+
+    private val _activeInkWidthScale = MutableStateFlow(1.0f)
+    val activeInkWidthScale: StateFlow<Float> = _activeInkWidthScale.asStateFlow()
 
     private val _isRecordingVoiceover = MutableStateFlow(false)
     val isRecordingVoiceover: StateFlow<Boolean> = _isRecordingVoiceover.asStateFlow()
@@ -253,9 +283,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // -------------------------------------------------------------------------
-    // Selection
+    // Selection & Draw Mode
     // -------------------------------------------------------------------------
     fun selectClip(id: String?) {
+        if (id != _selectedClipId.value) {
+            _isDrawMode.value = false
+        }
         _selectedClipId.value = id
         if (id != null) {
             _selectedAudioClipId.value = null
@@ -264,7 +297,33 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setDrawTool(tool: DrawToolMode) {
+        _activeDrawTool.value = tool
+    }
+
+    fun setBrushStyle(style: InkBrushStyle) {
+        _activeBrushStyle.value = style
+    }
+
+    fun setInkColorHex(hex: Long) {
+        _activeInkColorHex.value = hex
+    }
+
+    fun setInkWidthScale(scale: Float) {
+        _activeInkWidthScale.value = scale.coerceIn(0.4f, 4.0f)
+    }
+
+    fun enterDrawMode(clipId: String) {
+        selectClip(clipId)
+        _isDrawMode.value = true
+    }
+
+    fun exitDrawMode() {
+        _isDrawMode.value = false
+    }
+
     fun selectAudioClip(id: String?) {
+        _isDrawMode.value = false
         _selectedAudioClipId.value = id
         if (id != null) {
             _selectedClipId.value = null
@@ -274,6 +333,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectCameraTrack() {
+        _isDrawMode.value = false
         _selectedClipId.value = null
         _selectedAudioClipId.value = null
         _selectedParameterId.value = null
@@ -281,6 +341,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectParameter(id: String?) {
+        _isDrawMode.value = false
         _selectedParameterId.value = id
         if (id != null) {
             _selectedClipId.value = null
@@ -290,6 +351,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deselectAll() {
+        _isDrawMode.value = false
         _selectedClipId.value = null
         _selectedAudioClipId.value = null
         _selectedParameterId.value = null
@@ -330,8 +392,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun validateSelections(project: MathProject) {
-        if (_selectedClipId.value != null && project.clips.none { it.id == _selectedClipId.value }) {
+        val selected = _selectedClipId.value?.let { id -> project.clips.firstOrNull { it.id == id } }
+        if (selected == null) {
             _selectedClipId.value = null
+            _isDrawMode.value = false
+        } else if (selected.mathObject !is MathObject.FreehandDrawing) {
+            _isDrawMode.value = false
         }
         if (_selectedAudioClipId.value != null && project.audioClips.none { it.id == _selectedAudioClipId.value }) {
             _selectedAudioClipId.value = null
@@ -493,11 +559,167 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     targetGraphClipId = resolveDefaultGraphClipId(currentProject)
                 )
             )
+            ClipAddType.DYNAMICAL_SYSTEM -> MathClip(
+                id = newId,
+                name = "Lorenz Attractor",
+                trackIndex = openTrack,
+                startTimeSec = startSec,
+                durationSec = 6.0f,
+                color = MathPalette.BLUE_INT,
+                entryAnim = AnimationType.FADE_IN,
+                easing = EasingType.SMOOTH,
+                mathObject = MathObject.DynamicalSystem()
+            )
+            ClipAddType.VECTOR_FIELD -> MathClip(
+                id = newId,
+                name = "Vector Field",
+                trackIndex = openTrack,
+                startTimeSec = startSec,
+                durationSec = 4.0f,
+                color = MathPalette.BLUE_INT,
+                entryAnim = AnimationType.FADE_IN,
+                easing = EasingType.SMOOTH,
+                mathObject = MathObject.VectorField()
+            )
+            ClipAddType.WAVE_INTERFERENCE -> MathClip(
+                id = newId,
+                name = "Double-Slit Wave",
+                trackIndex = openTrack,
+                startTimeSec = startSec,
+                durationSec = 5.0f,
+                color = MathPalette.BLUE_INT,
+                entryAnim = AnimationType.FADE_IN,
+                easing = EasingType.SMOOTH,
+                mathObject = MathObject.WaveInterferenceField()
+            )
+            ClipAddType.SMART_CONNECTOR -> {
+                val nonGridClips = currentProject.clips.filter { it.mathObject !is MathObject.CoordinateGrid }
+                val (fromId, toId) = if (nonGridClips.size >= 2) {
+                    nonGridClips[nonGridClips.size - 2].id to nonGridClips[nonGridClips.size - 1].id
+                } else {
+                    "" to ""
+                }
+                val maxZ = currentProject.clips.maxOfOrNull { it.zOrder } ?: 0
+                MathClip(
+                    id = newId,
+                    name = "Connector",
+                    trackIndex = openTrack,
+                    startTimeSec = startSec,
+                    durationSec = 4.0f,
+                    color = MathPalette.BLUE_INT,
+                    entryAnim = AnimationType.DRAW_ON,
+                    easing = EasingType.SMOOTH,
+                    zOrder = maxZ + 1,
+                    mathObject = MathObject.SmartConnector(
+                        fromClipId = fromId,
+                        toClipId = toId
+                    )
+                )
+            }
+            ClipAddType.PARAMETRIC -> MathClip(
+                id = newId,
+                name = "Parametric Curve",
+                trackIndex = openTrack,
+                startTimeSec = startSec,
+                durationSec = 4.0f,
+                color = MathPalette.TEAL_INT,
+                entryAnim = AnimationType.DRAW_ON,
+                easing = EasingType.SMOOTH,
+                mathObject = MathObject.ParametricCurve()
+            )
+            ClipAddType.ANGLE_ARC -> {
+                val vectors = currentProject.clips.filter { it.mathObject is MathObject.MathVector }
+                val (vecAId, vecBId) = if (vectors.size >= 2) {
+                    vectors[vectors.size - 2].id to vectors[vectors.size - 1].id
+                } else {
+                    "" to ""
+                }
+                val maxZ = currentProject.clips.maxOfOrNull { it.zOrder } ?: 0
+                MathClip(
+                    id = newId,
+                    name = "Angle Arc",
+                    trackIndex = openTrack,
+                    startTimeSec = startSec,
+                    durationSec = 4.0f,
+                    color = MathPalette.YELLOW_INT,
+                    entryAnim = AnimationType.DRAW_ON,
+                    easing = EasingType.SMOOTH,
+                    zOrder = maxZ + 1,
+                    mathObject = MathObject.AngleArc(
+                        vectorAClipId = vecAId,
+                        vectorBClipId = vecBId
+                    )
+                )
+            }
+            ClipAddType.NUMBER_LINE -> MathClip(
+                id = newId,
+                name = "Number Line",
+                trackIndex = openTrack,
+                startTimeSec = startSec,
+                durationSec = 4.0f,
+                color = MathPalette.BLUE_INT,
+                entryAnim = AnimationType.DRAW_ON,
+                easing = EasingType.SMOOTH,
+                mathObject = MathObject.NumberLine(
+                    pointers = listOf(
+                        com.bkm.mathanimation.model.NumberLinePointer(
+                            valueExpr = "0",
+                            colorHex = MathPalette.YELLOW_HEX,
+                            showValueBadge = true,
+                            showAbove = true
+                        )
+                    )
+                )
+            )
+            ClipAddType.MATRIX_TABLE -> MathClip(
+                id = newId,
+                name = "Matrix / Table",
+                trackIndex = openTrack,
+                startTimeSec = startSec,
+                durationSec = 4.0f,
+                color = MathPalette.WHITE_INT,
+                entryAnim = AnimationType.DRAW_ON,
+                easing = EasingType.SMOOTH,
+                mathObject = MathObject.MathMatrixTable()
+            )
+            ClipAddType.FREEHAND_DRAWING -> {
+                val maxZ = currentProject.clips.maxOfOrNull { it.zOrder } ?: 0
+                MathClip(
+                    id = newId,
+                    name = "Sketch / Chalk",
+                    trackIndex = openTrack,
+                    startTimeSec = startSec,
+                    durationSec = 4.0f,
+                    color = MathPalette.YELLOW_INT,
+                    entryAnim = AnimationType.DRAW_ON,
+                    easing = EasingType.SMOOTH,
+                    zOrder = maxZ + 1,
+                    mathObject = MathObject.FreehandDrawing()
+                )
+            }
+            ClipAddType.SOLID_3D -> {
+                val maxZ = currentProject.clips.maxOfOrNull { it.zOrder } ?: 0
+                MathClip(
+                    id = newId,
+                    name = "3D Cube",
+                    trackIndex = openTrack,
+                    startTimeSec = startSec,
+                    durationSec = 4.0f,
+                    color = MathPalette.BLUE_INT,
+                    entryAnim = AnimationType.DRAW_ON,
+                    easing = EasingType.SMOOTH,
+                    zOrder = maxZ + 1,
+                    mathObject = MathObject.Solid3D()
+                )
+            }
         }
 
         val updatedClips = currentProject.clips + newClip
         val updatedDuration = maxOf(currentProject.durationSec, newClip.startTimeSec + newClip.durationSec)
-        val enable3D = currentProject.is3DMode || type == ClipAddType.SURFACE_3D
+        val enable3D = currentProject.is3DMode ||
+            type == ClipAddType.SURFACE_3D ||
+            type == ClipAddType.DYNAMICAL_SYSTEM ||
+            type == ClipAddType.SOLID_3D
         val updatedPitch = if (enable3D && currentProject.cameraPitchDeg < 1f) 55f else currentProject.cameraPitchDeg
         _project.value = currentProject.copy(
             clips = updatedClips,
@@ -506,12 +728,173 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             cameraPitchDeg = updatedPitch
         )
         selectClip(newId)
+        if (type == ClipAddType.FREEHAND_DRAWING) {
+            _isDrawMode.value = true
+        }
     }
 
     private fun resolveDefaultGraphClipId(project: MathProject): String {
         val selected = project.clips.firstOrNull { it.id == _selectedClipId.value }
         if (selected?.mathObject is MathObject.FunctionGraph) return selected.id
         return project.clips.firstOrNull { it.mathObject is MathObject.FunctionGraph }?.id ?: ""
+    }
+
+    fun addSmartConnector() {
+        addClip(ClipAddType.SMART_CONNECTOR)
+    }
+
+    fun addFreehandDrawing() {
+        addClip(ClipAddType.FREEHAND_DRAWING)
+    }
+
+    fun addSolid3D() {
+        addClip(ClipAddType.SOLID_3D)
+    }
+
+    fun addStrokeToDrawing(clipId: String, stroke: InkStroke) {
+        val currentProject = _project.value
+        if (currentProject.clips.none { it.id == clipId && it.mathObject is MathObject.FreehandDrawing }) return
+        pushUndoSnapshot(currentProject)
+        _project.value = currentProject.copy(
+            clips = currentProject.clips.map { clip ->
+                val obj = clip.mathObject
+                if (clip.id == clipId && obj is MathObject.FreehandDrawing) {
+                    clip.copy(mathObject = obj.copy(strokes = obj.strokes + stroke))
+                } else clip
+            }
+        )
+    }
+
+    fun eraseStrokeFromDrawing(clipId: String, strokeId: String) {
+        val currentProject = _project.value
+        val target = currentProject.clips.firstOrNull { it.id == clipId }
+        val drawing = target?.mathObject as? MathObject.FreehandDrawing ?: return
+        if (drawing.strokes.none { it.id == strokeId }) return
+        pushUndoSnapshot(currentProject)
+        _project.value = currentProject.copy(
+            clips = currentProject.clips.map { clip ->
+                val obj = clip.mathObject
+                if (clip.id == clipId && obj is MathObject.FreehandDrawing) {
+                    clip.copy(mathObject = obj.copy(strokes = obj.strokes.filterNot { it.id == strokeId }))
+                } else clip
+            }
+        )
+    }
+
+    fun undoLastStroke(clipId: String) {
+        val currentProject = _project.value
+        val target = currentProject.clips.firstOrNull { it.id == clipId }
+        val drawing = target?.mathObject as? MathObject.FreehandDrawing ?: return
+        if (drawing.strokes.isEmpty()) return
+        pushUndoSnapshot(currentProject)
+        _project.value = currentProject.copy(
+            clips = currentProject.clips.map { clip ->
+                val obj = clip.mathObject
+                if (clip.id == clipId && obj is MathObject.FreehandDrawing && obj.strokes.isNotEmpty()) {
+                    clip.copy(mathObject = obj.copy(strokes = obj.strokes.dropLast(1)))
+                } else clip
+            }
+        )
+    }
+
+    fun clearAllStrokes(clipId: String) {
+        val currentProject = _project.value
+        val target = currentProject.clips.firstOrNull { it.id == clipId }
+        val drawing = target?.mathObject as? MathObject.FreehandDrawing ?: return
+        if (drawing.strokes.isEmpty()) return
+        pushUndoSnapshot(currentProject)
+        _project.value = currentProject.copy(
+            clips = currentProject.clips.map { clip ->
+                val obj = clip.mathObject
+                if (clip.id == clipId && obj is MathObject.FreehandDrawing) {
+                    clip.copy(mathObject = obj.copy(strokes = emptyList()))
+                } else clip
+            }
+        )
+    }
+
+    fun toggleClipLock(clipId: String) {
+        val currentProject = _project.value
+        if (currentProject.clips.none { it.id == clipId }) return
+        pushUndoSnapshot(currentProject)
+        _project.value = currentProject.copy(
+            clips = currentProject.clips.map { clip ->
+                if (clip.id == clipId) clip.copy(isLocked = !clip.isLocked) else clip
+            }
+        )
+    }
+
+    fun toggleClipVisibility(clipId: String) {
+        val currentProject = _project.value
+        if (currentProject.clips.none { it.id == clipId }) return
+        pushUndoSnapshot(currentProject)
+        _project.value = currentProject.copy(
+            clips = currentProject.clips.map { clip ->
+                if (clip.id == clipId) clip.copy(isVisible = !clip.isVisible) else clip
+            }
+        )
+    }
+
+    fun bringClipForward(clipId: String) {
+        val currentProject = _project.value
+        val target = currentProject.clips.firstOrNull { it.id == clipId } ?: return
+        val nextHigher = currentProject.clips
+            .filter { it.id != clipId && it.zOrder >= target.zOrder }
+            .minByOrNull { it.zOrder }
+        val newZ = if (nextHigher != null) nextHigher.zOrder + 1 else target.zOrder + 1
+        pushUndoSnapshot(currentProject)
+        _project.value = currentProject.copy(
+            clips = currentProject.clips.map { clip ->
+                if (clip.id == clipId) clip.copy(zOrder = newZ) else clip
+            }
+        )
+    }
+
+    fun sendClipBackward(clipId: String) {
+        val currentProject = _project.value
+        val target = currentProject.clips.firstOrNull { it.id == clipId } ?: return
+        val nextLower = currentProject.clips
+            .filter { it.id != clipId && it.zOrder <= target.zOrder }
+            .maxByOrNull { it.zOrder }
+        val newZ = if (nextLower != null) nextLower.zOrder - 1 else target.zOrder - 1
+        pushUndoSnapshot(currentProject)
+        _project.value = currentProject.copy(
+            clips = currentProject.clips.map { clip ->
+                if (clip.id == clipId) clip.copy(zOrder = newZ) else clip
+            }
+        )
+    }
+
+    fun setClipParent(clipId: String, parentId: String) {
+        val currentProject = _project.value
+        if (currentProject.clips.none { it.id == clipId }) return
+        if (HierarchyResolver.wouldCreateCycle(clipId, parentId, currentProject.clips)) {
+            _uiFeedbackMessage.tryEmit("Cannot parent to self or descendant")
+            return
+        }
+        pushUndoSnapshot(currentProject)
+        _project.value = currentProject.copy(
+            clips = currentProject.clips.map { clip ->
+                if (clip.id == clipId) clip.copy(parentClipId = parentId) else clip
+            }
+        )
+    }
+
+    fun setClipFollowPath(clipId: String, pathClipId: String) {
+        val currentProject = _project.value
+        if (currentProject.clips.none { it.id == clipId }) return
+        if (pathClipId.isNotBlank() &&
+            HierarchyResolver.wouldCreateCycle(clipId, pathClipId, currentProject.clips)
+        ) {
+            _uiFeedbackMessage.tryEmit("Cannot follow self or dependent path")
+            return
+        }
+        pushUndoSnapshot(currentProject)
+        _project.value = currentProject.copy(
+            clips = currentProject.clips.map { clip ->
+                if (clip.id == clipId) clip.copy(followPathClipId = pathClipId) else clip
+            }
+        )
     }
 
     fun deleteSelectedClip() {
@@ -521,9 +904,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
         pushUndoSnapshot(currentProject)
         _project.value = currentProject.copy(
-            clips = currentProject.clips.filterNot { it.id == targetId }
+            clips = currentProject.clips
+                .filterNot { it.id == targetId }
+                .map { clip ->
+                    var updated = clip
+                    if (updated.parentClipId == targetId) updated = updated.copy(parentClipId = "")
+                    if (updated.followPathClipId == targetId) updated = updated.copy(followPathClipId = "")
+                    updated
+                }
         )
         _selectedClipId.value = null
+        _isDrawMode.value = false
     }
 
     fun duplicateSelectedClip() {

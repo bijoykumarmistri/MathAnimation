@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,16 +24,23 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -44,7 +52,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +71,7 @@ import com.bkm.mathanimation.ui.theme.CardSurfaceActive
 import com.bkm.mathanimation.ui.theme.SubtleDivider
 import com.bkm.mathanimation.ui.theme.TextPrimary
 import com.bkm.mathanimation.ui.theme.TextSecondary
+import kotlin.math.abs
 
 /**
  * Sleek horizontal slider (`height = 28.dp`) with a 3dp rounded track, AccentPrimary progress bar,
@@ -397,4 +410,345 @@ fun StudioHairlineDivider(
         color = SubtleDivider,
         modifier = modifier
     )
+}
+
+/**
+ * Touch-safe parameter row designed for scrollable inspector columns.
+ * Vertical swipes anywhere on the row pass straight through to the parent scroll container.
+ *
+ * - Tap `-` / `+` (`32.dp` touch targets) for single-step nudges; press-and-hold (350ms delay,
+ *   70ms repeat) for continuous stepping batched into a single Undo gesture.
+ * - Tap the row or Value Pill to select it as the Active Parameter and open [PrecisionScrubDock].
+ */
+@Composable
+fun StudioParameterRow(
+    id: String,
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    step: Float,
+    defaultValue: Float,
+    format: (Float) -> String,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    scrubDockState: ScrubDockState? = null,
+    isSelected: Boolean = scrubDockState?.activeId == id,
+    onSelect: (() -> Unit)? = null,
+    onBeginEdit: () -> Unit = {},
+    onCommitEdit: () -> Unit = {},
+    hapticFeedbackEnabled: Boolean = true
+) {
+    val activeParam = ActiveScrubParam(
+        id = id,
+        label = label,
+        value = value,
+        range = valueRange,
+        step = step,
+        defaultValue = defaultValue,
+        format = format,
+        onValueChange = onValueChange
+    )
+
+    if (scrubDockState != null) {
+        SideEffect {
+            scrubDockState.syncIfActive(activeParam)
+        }
+        DisposableEffect(id) {
+            onDispose {
+                scrubDockState.clearIfActive(id)
+            }
+        }
+    }
+
+    fun selectThisParam() {
+        scrubDockState?.select(activeParam)
+        onSelect?.invoke()
+    }
+
+    val shape = RoundedCornerShape(12.dp)
+    val borderColor = if (isSelected) AccentPrimary else SubtleDivider
+    val borderWidth = if (isSelected) 1.dp else 0.5.dp
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(shape)
+            .background(CardSurface)
+            .border(borderWidth, borderColor, shape)
+            .clickable(onClick = ::selectThisParam)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+
+        Spacer(Modifier.width(6.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StepperRepeatButton(
+                icon = Icons.Rounded.Remove,
+                contentDescription = "Decrease $label",
+                direction = -1f,
+                value = value,
+                valueRange = valueRange,
+                step = step,
+                onValueChange = onValueChange,
+                onBeginEdit = onBeginEdit,
+                onCommitEdit = onCommitEdit,
+                hapticFeedbackEnabled = hapticFeedbackEnabled
+            )
+
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 58.dp)
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CardSurfaceActive)
+                    .border(
+                        width = 0.5.dp,
+                        color = if (isSelected) AccentPrimary.copy(alpha = 0.65f) else SubtleDivider,
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                    .clickable(onClick = ::selectThisParam)
+                    .padding(horizontal = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = format(value),
+                    color = if (isSelected) AccentPrimary else TextPrimary,
+                    style = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1
+                )
+            }
+
+            StepperRepeatButton(
+                icon = Icons.Rounded.Add,
+                contentDescription = "Increase $label",
+                direction = 1f,
+                value = value,
+                valueRange = valueRange,
+                step = step,
+                onValueChange = onValueChange,
+                onBeginEdit = onBeginEdit,
+                onCommitEdit = onCommitEdit,
+                hapticFeedbackEnabled = hapticFeedbackEnabled
+            )
+        }
+    }
+}
+
+@Composable
+private fun StepperRepeatButton(
+    icon: ImageVector,
+    contentDescription: String,
+    direction: Float,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    step: Float,
+    onValueChange: (Float) -> Unit,
+    onBeginEdit: () -> Unit,
+    onCommitEdit: () -> Unit,
+    hapticFeedbackEnabled: Boolean
+) {
+    val haptic = LocalHapticFeedback.current
+    val latestValue by rememberUpdatedState(value)
+    val latestRange by rememberUpdatedState(valueRange)
+    val latestStep by rememberUpdatedState(step)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestOnBeginEdit by rememberUpdatedState(onBeginEdit)
+    val latestOnCommitEdit by rememberUpdatedState(onCommitEdit)
+    val latestHapticEnabled by rememberUpdatedState(hapticFeedbackEnabled)
+
+    fun cleanStepValue(raw: Float, range: ClosedFloatingPointRange<Float>): Float {
+        val clamped = raw.coerceIn(range.start, range.endInclusive)
+        return if (abs(clamped) < 1e-4f && range.start <= 0f && range.endInclusive >= 0f) 0f else clamped
+    }
+
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(CardSurfaceActive)
+            .border(0.5.dp, SubtleDivider, RoundedCornerShape(8.dp))
+            .semantics { this.contentDescription = contentDescription }
+            .pointerInput(direction) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val touchSlop = viewConfiguration.touchSlop
+                    var abortedByScrollOrDrag = false
+                    var releasedEarly = false
+
+                    val waitResult = withTimeoutOrNull(350L) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                            if (change == null || !change.pressed) {
+                                if (change != null && change.isConsumed) {
+                                    abortedByScrollOrDrag = true
+                                } else {
+                                    releasedEarly = true
+                                }
+                                break
+                            }
+                            if (change.isConsumed || (change.position - down.position).getDistance() > touchSlop) {
+                                abortedByScrollOrDrag = true
+                                break
+                            }
+                        }
+                    }
+
+                    if (abortedByScrollOrDrag) return@awaitEachGesture
+
+                    if (releasedEarly && waitResult != null) {
+                        val next = cleanStepValue(
+                            latestValue + direction * latestStep,
+                            latestRange
+                        )
+                        if (next != latestValue) {
+                            latestOnBeginEdit()
+                            latestOnValueChange(next)
+                            latestOnCommitEdit()
+                            if (latestHapticEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                        return@awaitEachGesture
+                    }
+
+                    // Hold activated after 350ms
+                    var editStarted = false
+                    var runningValue = latestValue
+                    try {
+                        latestOnBeginEdit()
+                        editStarted = true
+
+                        fun stepHoldOnce() {
+                            val next = cleanStepValue(
+                                runningValue + direction * latestStep,
+                                latestRange
+                            )
+                            if (next != runningValue) {
+                                runningValue = next
+                                latestOnValueChange(next)
+                                if (latestHapticEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                        }
+
+                        stepHoldOnce()
+
+                        while (true) {
+                            val releasedDuringTick = withTimeoutOrNull(70L) {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                    if (change == null || !change.pressed) {
+                                        return@withTimeoutOrNull true
+                                    }
+                                    if ((change.position - down.position).getDistance() > touchSlop * 2f) {
+                                        return@withTimeoutOrNull true
+                                    }
+                                    change.consume()
+                                }
+                                @Suppress("UNREACHABLE_CODE")
+                                false
+                            }
+                            if (releasedDuringTick == true) break
+                            stepHoldOnce()
+                        }
+                    } finally {
+                        if (editStarted) {
+                            latestOnCommitEdit()
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = TextPrimary,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+/**
+ * Spacious wrapped chip grid (`minHeight = 36.dp`, `6.dp` spacing, `RoundedCornerShape(10.dp)`)
+ * for Shape Type, Cut Mode, Entry/Exit Animation, Motion Feel, and Text Morph Style pickers.
+ */
+@Composable
+fun <T> StudioChipGrid(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        options.forEach { (value, label) ->
+            StudioOptionChip(
+                text = label,
+                selected = value == selected,
+                onClick = { onSelect(value) }
+            )
+        }
+    }
+}
+
+@Composable
+fun StudioOptionChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = if (selected) AccentPrimary.copy(alpha = 0.2f) else CardSurfaceActive,
+        border = BorderStroke(
+            width = if (selected) 1.dp else 0.5.dp,
+            color = if (selected) AccentPrimary else SubtleDivider
+        ),
+        modifier = modifier.heightIn(min = 36.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text = text,
+                color = if (selected) AccentPrimary else TextPrimary,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
 }

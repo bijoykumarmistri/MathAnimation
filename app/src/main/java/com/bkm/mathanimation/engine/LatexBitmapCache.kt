@@ -26,9 +26,14 @@ class LatexBitmapCache(maxSizeKb: Int = 24 * 1024) {
         val colorInt: Int
     )
 
-    private val cache = object : LruCache<CacheKey, Bitmap>(maxSizeKb) {
-        override fun sizeOf(key: CacheKey, value: Bitmap): Int {
-            return max(1, value.allocationByteCount / 1024)
+    private data class CacheEntry(
+        val bitmap: Bitmap,
+        val isError: Boolean
+    )
+
+    private val cache = object : LruCache<CacheKey, CacheEntry>(maxSizeKb) {
+        override fun sizeOf(key: CacheKey, value: CacheEntry): Int {
+            return max(1, value.bitmap.allocationByteCount / 1024)
         }
     }
 
@@ -37,11 +42,33 @@ class LatexBitmapCache(maxSizeKb: Int = 24 * 1024) {
         val key = CacheKey(latex.trim(), quantizedSize, colorInt)
 
         cache.get(key)?.let { cached ->
-            if (!cached.isRecycled) return cached
+            if (!cached.bitmap.isRecycled) return cached.bitmap
         }
 
-        val rendered = renderLatexBitmap(key.latex, key.fontSizePx, key.colorInt)
-        cache.put(key, rendered)
+        val entry = renderOrPlaceholderEntry(key.latex, key.fontSizePx, key.colorInt)
+        cache.put(key, entry)
+        return entry.bitmap
+    }
+
+    /**
+     * Renders [latex] into an anti-aliased [Bitmap] or returns `null` if [latex] is blank or invalid.
+     * Useful for live equation previews that retain the last valid render while typing.
+     */
+    fun getOrRenderOrNull(latex: String, fontSizePx: Float, colorInt: Int): Bitmap? {
+        val trimmed = latex.trim()
+        if (trimmed.isEmpty()) return null
+
+        val quantizedSize = fontSizePx.roundToInt().coerceIn(10, 512)
+        val key = CacheKey(trimmed, quantizedSize, colorInt)
+
+        cache.get(key)?.let { cached ->
+            if (!cached.bitmap.isRecycled) {
+                return if (cached.isError) null else cached.bitmap
+            }
+        }
+
+        val rendered = tryRenderLatexBitmap(key.latex, key.fontSizePx, key.colorInt) ?: return null
+        cache.put(key, CacheEntry(rendered, isError = false))
         return rendered
     }
 
@@ -56,10 +83,10 @@ class LatexBitmapCache(maxSizeKb: Int = 24 * 1024) {
             .coerceIn(12, 512)
         val key = CacheKey(latex.trim(), quantizedSize, colorInt)
 
-        val bitmap = cache.get(key)?.takeIf { !it.isRecycled } ?: run {
-            renderLatexBitmap(key.latex, key.fontSizePx, key.colorInt).also {
+        val bitmap = cache.get(key)?.takeIf { !it.bitmap.isRecycled }?.bitmap ?: run {
+            renderOrPlaceholderEntry(key.latex, key.fontSizePx, key.colorInt).also {
                 cache.put(key, it)
-            }
+            }.bitmap
         }
         val scale = (clampedTarget / quantizedSize.toFloat()).coerceIn(0.25f, 4f)
         return ScaledLatexBitmap(bitmap = bitmap, scale = scale)
@@ -69,30 +96,39 @@ class LatexBitmapCache(maxSizeKb: Int = 24 * 1024) {
         cache.evictAll()
     }
 
-    private fun renderLatexBitmap(latex: String, fontSizePx: Int, colorInt: Int): Bitmap {
+    private fun renderOrPlaceholderEntry(latex: String, fontSizePx: Int, colorInt: Int): CacheEntry {
         if (latex.isBlank()) {
-            return renderErrorPlaceholder(fontSizePx, "Empty LaTeX")
+            return CacheEntry(renderErrorPlaceholder(fontSizePx, "Empty LaTeX"), isError = true)
         }
+        val rendered = tryRenderLatexBitmap(latex, fontSizePx, colorInt)
+        return if (rendered != null) {
+            CacheEntry(rendered, isError = false)
+        } else {
+            CacheEntry(renderErrorPlaceholder(fontSizePx, "LaTeX Syntax Error"), isError = true)
+        }
+    }
+
+    private fun tryRenderLatexBitmap(latex: String, fontSizePx: Int, colorInt: Int): Bitmap? {
+        if (latex.isBlank()) return null
 
         return try {
-            val padding = max(4, (fontSizePx * 0.12f).roundToInt())
             val drawable = JLatexMathDrawable.builder(latex)
                 .textSize(fontSizePx.toFloat())
                 .color(colorInt)
-                .padding(padding)
                 .align(JLatexMathDrawable.ALIGN_CENTER)
                 .build()
 
             val w = drawable.intrinsicWidth.coerceAtLeast(1)
             val h = drawable.intrinsicHeight.coerceAtLeast(1)
+            val pad = 12
 
-            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val bitmap = Bitmap.createBitmap(w + pad * 2, h + pad * 2, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            drawable.setBounds(0, 0, w, h)
+            drawable.setBounds(pad, pad, pad + w, pad + h)
             drawable.draw(canvas)
             bitmap
         } catch (_: Throwable) {
-            renderErrorPlaceholder(fontSizePx, "LaTeX Syntax Error")
+            null
         }
     }
 

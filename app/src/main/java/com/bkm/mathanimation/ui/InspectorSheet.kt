@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,17 +32,27 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FlipToBack
+import androidx.compose.material.icons.rounded.FlipToFront
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -72,7 +84,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextRange
@@ -87,30 +98,45 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.bkm.mathanimation.engine.CameraState
 import com.bkm.mathanimation.engine.ExpressionCache
+import com.bkm.mathanimation.engine.ExpressionToLatex
+import com.bkm.mathanimation.engine.HierarchyResolver
 import com.bkm.mathanimation.engine.KeyframeEvaluator
 import com.bkm.mathanimation.engine.LatexBitmapCache
+import com.bkm.mathanimation.engine.MathInputValidator
+import com.bkm.mathanimation.engine.MatrixMath
 import com.bkm.mathanimation.engine.ParameterEngine
 import com.bkm.mathanimation.model.AnimationType
 import com.bkm.mathanimation.model.AudioClip
 import com.bkm.mathanimation.model.CameraKeyframe
+import com.bkm.mathanimation.model.ConnectorStyle
 import com.bkm.mathanimation.model.DerivativeMode
 import com.bkm.mathanimation.model.EasingType
 import com.bkm.mathanimation.model.EquationStage
+import com.bkm.mathanimation.model.InkBrushStyle
 import com.bkm.mathanimation.model.IntegralStyle
 import com.bkm.mathanimation.model.MathClip
 import com.bkm.mathanimation.model.MathObject
 import com.bkm.mathanimation.model.MathParameter
+import com.bkm.mathanimation.model.MatrixBracketStyle
+import com.bkm.mathanimation.model.MatrixRevealMode
+import com.bkm.mathanimation.model.NumberLineInterval
+import com.bkm.mathanimation.model.NumberLinePointer
+import com.bkm.mathanimation.model.NumberLineUnitFormat
 import com.bkm.mathanimation.model.ShapeCutMode
 import com.bkm.mathanimation.model.ShapeMorphStage
 import com.bkm.mathanimation.model.ShapeType
+import com.bkm.mathanimation.model.Solid3DType
 import com.bkm.mathanimation.model.TextFontStyle
 import com.bkm.mathanimation.model.TextMorphStage
 import com.bkm.mathanimation.model.TextMorphStyle
+import com.bkm.mathanimation.ui.components.PrecisionScrubDock
+import com.bkm.mathanimation.ui.components.ScrubDockState
 import com.bkm.mathanimation.ui.components.StudioCard
+import com.bkm.mathanimation.ui.components.StudioChipGrid
 import com.bkm.mathanimation.ui.components.StudioHairlineDivider
 import com.bkm.mathanimation.ui.components.StudioIconButton
+import com.bkm.mathanimation.ui.components.StudioParameterRow
 import com.bkm.mathanimation.ui.components.StudioSegmentedToggle
-import com.bkm.mathanimation.ui.components.StudioSlider
 import com.bkm.mathanimation.ui.theme.AccentGold
 import com.bkm.mathanimation.ui.theme.AccentPrimary
 import com.bkm.mathanimation.ui.theme.AccentPrimaryOnDark
@@ -158,6 +184,16 @@ internal fun friendlyObjectTypeName(obj: MathObject): String = when (obj) {
     is MathObject.GeometricShape -> "Shape"
     is MathObject.TangentSecantLine -> "Tangent Line"
     is MathObject.RiemannIntegral -> "Area Under Curve"
+    is MathObject.DynamicalSystem -> "Chaos / ODE"
+    is MathObject.VectorField -> "Vector Field"
+    is MathObject.WaveInterferenceField -> "Wave Interference"
+    is MathObject.SmartConnector -> "Connector"
+    is MathObject.ParametricCurve -> "Parametric Curve"
+    is MathObject.AngleArc -> "Angle Arc"
+    is MathObject.NumberLine -> "Number Line"
+    is MathObject.MathMatrixTable -> "Matrix / Table"
+    is MathObject.FreehandDrawing -> "Sketch / Chalk"
+    is MathObject.Solid3D -> "3D Shape"
 }
 
 internal fun friendlyAnimLabel(anim: AnimationType): String = when (anim) {
@@ -180,6 +216,13 @@ private fun normalizeMotionFeel(type: EasingType): EasingType = when (type) {
     EasingType.EASE_OUT_BACK, EasingType.ELASTIC_OUT -> EasingType.EASE_OUT_BACK
     EasingType.SPRING_SOFT -> EasingType.SPRING_SOFT
 }
+
+private data class InspectorScrubContext(
+    val dockState: ScrubDockState,
+    val onBeginEdit: () -> Unit,
+    val onCommitEdit: () -> Unit,
+    val hapticFeedbackEnabled: Boolean
+)
 
 @Composable
 fun InspectorPanel(
@@ -204,12 +247,43 @@ fun InspectorPanel(
     onUpdateTextMorphStage: (index: Int, stage: TextMorphStage, recordUndo: Boolean) -> Unit = { _, _, _ -> },
     onRemoveTextMorphStage: (index: Int) -> Unit = {},
     onBeginSliderEdit: () -> Unit,
+    onCommitSliderEdit: () -> Unit = {},
+    hapticFeedbackEnabled: Boolean = true,
+    onEnable3DMode: () -> Unit = {},
+    onToggleVisibility: () -> Unit = {},
+    onToggleLock: () -> Unit = {},
+    onSendBackward: () -> Unit = {},
+    onBringForward: () -> Unit = {},
+    onSetParent: (String) -> Unit = {},
+    onSetFollowPath: (String) -> Unit = {},
+    isDrawMode: Boolean = false,
+    activeBrushStyle: InkBrushStyle = InkBrushStyle.SMOOTH_INK,
+    activeInkColorHex: Long = MathPalette.YELLOW_HEX,
+    activeInkWidthScale: Float = 1.0f,
+    onEnterDrawMode: (String) -> Unit = {},
+    onExitDrawMode: () -> Unit = {},
+    onSetBrushStyle: (InkBrushStyle) -> Unit = {},
+    onSetInkColorHex: (Long) -> Unit = {},
+    onSetInkWidthScale: (Float) -> Unit = {},
+    onUndoLastStroke: (String) -> Unit = {},
+    onClearAllStrokes: (String) -> Unit = {},
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var activeTab by remember { mutableStateOf(InspectorTab.CONTENT) }
+    val scrubDockState = remember { ScrubDockState() }
+    LaunchedEffect(clip.id, activeTab) {
+        scrubDockState.clear()
+    }
+    val scrubCtx = InspectorScrubContext(
+        dockState = scrubDockState,
+        onBeginEdit = onBeginSliderEdit,
+        onCommitEdit = onCommitSliderEdit,
+        hapticFeedbackEnabled = hapticFeedbackEnabled
+    )
+
     val expressionValidator = remember { ExpressionCache() }
     val latexPreviewCache = remember { LatexBitmapCache(maxSizeKb = 4 * 1024) }
     DisposableEffect(latexPreviewCache) {
@@ -314,13 +388,13 @@ fun InspectorPanel(
 
         StudioHairlineDivider()
 
-        // Vertical Scrollable Content Body
+        // Vertical Scrollable Content Body (zero horizontal slider interceptors)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (activeTab) {
@@ -328,10 +402,12 @@ fun InspectorPanel(
                     clip = clip,
                     currentTimeSec = currentTimeSec,
                     is3DMode = is3DMode,
+                    allClips = allClips,
                     graphClips = graphClips,
                     parameters = parameters,
                     expressionValidator = expressionValidator,
                     latexPreviewCache = latexPreviewCache,
+                    scrubCtx = scrubCtx,
                     onUpdateClip = onUpdateClip,
                     onAddEquationStage = onAddEquationStage,
                     onUpdateEquationStage = onUpdateEquationStage,
@@ -342,34 +418,64 @@ fun InspectorPanel(
                     onAddTextMorphStage = onAddTextMorphStage,
                     onUpdateTextMorphStage = onUpdateTextMorphStage,
                     onRemoveTextMorphStage = onRemoveTextMorphStage,
+                    onEnable3DMode = onEnable3DMode,
+                    isDrawMode = isDrawMode,
+                    activeBrushStyle = activeBrushStyle,
+                    activeInkColorHex = activeInkColorHex,
+                    activeInkWidthScale = activeInkWidthScale,
+                    onEnterDrawMode = onEnterDrawMode,
+                    onExitDrawMode = onExitDrawMode,
+                    onSetBrushStyle = onSetBrushStyle,
+                    onSetInkColorHex = onSetInkColorHex,
+                    onSetInkWidthScale = onSetInkWidthScale,
+                    onUndoLastStroke = onUndoLastStroke,
+                    onClearAllStrokes = onClearAllStrokes,
                     onOpenComposer = { composerRequest = it },
-                    onOpenTextEditor = { textEditorRequest = it },
-                    onBeginSliderEdit = onBeginSliderEdit
+                    onOpenTextEditor = { textEditorRequest = it }
                 )
                 InspectorTab.TRANSFORM -> MoveTab(
                     clip = clip,
+                    allClips = allClips,
+                    parameters = parameters,
                     currentTimeSec = currentTimeSec,
                     is3DMode = is3DMode,
+                    scrubCtx = scrubCtx,
                     onUpdateClip = onUpdateClip,
                     onUpdateTransform = onUpdateTransform,
                     onAddOrUpdateKeyframe = onAddOrUpdateKeyframe,
                     onRemoveKeyframe = onRemoveKeyframe,
                     onPrevKeyframe = onPrevKeyframe,
                     onNextKeyframe = onNextKeyframe,
-                    onBeginSliderEdit = onBeginSliderEdit
+                    onToggleVisibility = onToggleVisibility,
+                    onToggleLock = onToggleLock,
+                    onSendBackward = onSendBackward,
+                    onBringForward = onBringForward,
+                    onSetParent = onSetParent,
+                    onSetFollowPath = onSetFollowPath,
+                    onOpenComposer = { composerRequest = it }
                 )
                 InspectorTab.ANIMATE -> MotionTab(
                     clip = clip,
-                    onUpdateClip = onUpdateClip,
-                    onBeginSliderEdit = onBeginSliderEdit
+                    scrubCtx = scrubCtx,
+                    onUpdateClip = onUpdateClip
                 )
                 InspectorTab.STYLE -> StyleTab(
                     clip = clip,
-                    onUpdateClip = onUpdateClip,
-                    onBeginSliderEdit = onBeginSliderEdit
+                    scrubCtx = scrubCtx,
+                    onUpdateClip = onUpdateClip
                 )
             }
         }
+
+        // Bottom Pinned Precision Scrub Dock (outside verticalScroll)
+        PrecisionScrubDock(
+            activeParam = scrubDockState.activeParam,
+            onBeginEdit = onBeginSliderEdit,
+            onCommitEdit = onCommitSliderEdit,
+            onDismiss = { scrubDockState.clear() },
+            scrubDockState = scrubDockState,
+            hapticFeedbackEnabled = hapticFeedbackEnabled
+        )
     }
 
     composerRequest?.let { req ->
@@ -475,10 +581,12 @@ private fun EditTab(
     clip: MathClip,
     currentTimeSec: Float,
     is3DMode: Boolean,
+    allClips: List<MathClip>,
     graphClips: List<MathClip>,
     parameters: List<MathParameter>,
     expressionValidator: ExpressionCache,
     latexPreviewCache: LatexBitmapCache,
+    scrubCtx: InspectorScrubContext,
     onUpdateClip: (MathClip, Boolean) -> Unit,
     onAddEquationStage: (String, Float) -> Unit,
     onUpdateEquationStage: (Int, EquationStage, Boolean) -> Unit,
@@ -489,9 +597,20 @@ private fun EditTab(
     onAddTextMorphStage: (String, Float) -> Unit,
     onUpdateTextMorphStage: (Int, TextMorphStage, Boolean) -> Unit,
     onRemoveTextMorphStage: (Int) -> Unit,
+    onEnable3DMode: () -> Unit,
+    isDrawMode: Boolean,
+    activeBrushStyle: InkBrushStyle,
+    activeInkColorHex: Long,
+    activeInkWidthScale: Float,
+    onEnterDrawMode: (String) -> Unit,
+    onExitDrawMode: () -> Unit,
+    onSetBrushStyle: (InkBrushStyle) -> Unit,
+    onSetInkColorHex: (Long) -> Unit,
+    onSetInkWidthScale: (Float) -> Unit,
+    onUndoLastStroke: (String) -> Unit,
+    onClearAllStrokes: (String) -> Unit,
     onOpenComposer: (MathComposerRequest) -> Unit,
-    onOpenTextEditor: (PlainTextEditorRequest) -> Unit,
-    onBeginSliderEdit: () -> Unit
+    onOpenTextEditor: (PlainTextEditorRequest) -> Unit
 ) {
     when (val obj = clip.mathObject) {
         is MathObject.LatexEquation -> EquationEditSection(
@@ -501,12 +620,12 @@ private fun EditTab(
             is3DMode = is3DMode,
             parameters = parameters,
             latexPreviewCache = latexPreviewCache,
+            scrubCtx = scrubCtx,
             onUpdateClip = onUpdateClip,
             onAddEquationStage = onAddEquationStage,
             onUpdateEquationStage = onUpdateEquationStage,
             onRemoveEquationStage = onRemoveEquationStage,
-            onOpenComposer = onOpenComposer,
-            onBeginSliderEdit = onBeginSliderEdit
+            onOpenComposer = onOpenComposer
         )
         is MathObject.PlainText -> PlainTextEditSection(
             clip = clip,
@@ -514,36 +633,36 @@ private fun EditTab(
             currentTimeSec = currentTimeSec,
             is3DMode = is3DMode,
             parameters = parameters,
+            scrubCtx = scrubCtx,
             onUpdateClip = onUpdateClip,
             onAddTextMorphStage = onAddTextMorphStage,
             onUpdateTextMorphStage = onUpdateTextMorphStage,
             onRemoveTextMorphStage = onRemoveTextMorphStage,
-            onOpenTextEditor = onOpenTextEditor,
-            onBeginSliderEdit = onBeginSliderEdit
+            onOpenTextEditor = onOpenTextEditor
         )
         is MathObject.FunctionGraph -> CurveEditSection(
             clip = clip,
             obj = obj,
             parameters = parameters,
             expressionValidator = expressionValidator,
+            scrubCtx = scrubCtx,
             onUpdateClip = onUpdateClip,
-            onOpenComposer = onOpenComposer,
-            onBeginSliderEdit = onBeginSliderEdit
+            onOpenComposer = onOpenComposer
         )
         is MathObject.Surface3D -> Surface3DEditSection(
             clip = clip,
             obj = obj,
             parameters = parameters,
             expressionValidator = expressionValidator,
+            scrubCtx = scrubCtx,
             onUpdateClip = onUpdateClip,
-            onOpenComposer = onOpenComposer,
-            onBeginSliderEdit = onBeginSliderEdit
+            onOpenComposer = onOpenComposer
         )
         is MathObject.CoordinateGrid -> GraphPaperEditSection(
             clip = clip,
             obj = obj,
-            onUpdateClip = onUpdateClip,
-            onBeginSliderEdit = onBeginSliderEdit
+            scrubCtx = scrubCtx,
+            onUpdateClip = onUpdateClip
         )
         is MathObject.MathVector -> VectorEditSection(
             clip = clip,
@@ -551,9 +670,9 @@ private fun EditTab(
             is3DMode = is3DMode,
             parameters = parameters,
             expressionValidator = expressionValidator,
+            scrubCtx = scrubCtx,
             onUpdateClip = onUpdateClip,
-            onOpenComposer = onOpenComposer,
-            onBeginSliderEdit = onBeginSliderEdit
+            onOpenComposer = onOpenComposer
         )
         is MathObject.GeometricShape -> ShapeEditSection(
             clip = clip,
@@ -561,12 +680,12 @@ private fun EditTab(
             currentTimeSec = currentTimeSec,
             parameters = parameters,
             expressionValidator = expressionValidator,
+            scrubCtx = scrubCtx,
             onUpdateClip = onUpdateClip,
             onAddShapeMorphStage = onAddShapeMorphStage,
             onUpdateShapeMorphStage = onUpdateShapeMorphStage,
             onRemoveShapeMorphStage = onRemoveShapeMorphStage,
-            onOpenComposer = onOpenComposer,
-            onBeginSliderEdit = onBeginSliderEdit
+            onOpenComposer = onOpenComposer
         )
         is MathObject.TangentSecantLine -> TangentEditSection(
             clip = clip,
@@ -574,9 +693,9 @@ private fun EditTab(
             graphClips = graphClips,
             parameters = parameters,
             expressionValidator = expressionValidator,
+            scrubCtx = scrubCtx,
             onUpdateClip = onUpdateClip,
-            onOpenComposer = onOpenComposer,
-            onBeginSliderEdit = onBeginSliderEdit
+            onOpenComposer = onOpenComposer
         )
         is MathObject.RiemannIntegral -> AreaEditSection(
             clip = clip,
@@ -584,9 +703,98 @@ private fun EditTab(
             graphClips = graphClips,
             parameters = parameters,
             expressionValidator = expressionValidator,
+            scrubCtx = scrubCtx,
             onUpdateClip = onUpdateClip,
-            onOpenComposer = onOpenComposer,
-            onBeginSliderEdit = onBeginSliderEdit
+            onOpenComposer = onOpenComposer
+        )
+        is MathObject.DynamicalSystem -> DynamicalSystemInspector(
+            clip = clip,
+            obj = obj,
+            parameters = parameters,
+            scrubCtx = scrubCtx,
+            onUpdateClip = onUpdateClip,
+            onEnable3DMode = onEnable3DMode,
+            onOpenComposer = onOpenComposer
+        )
+        is MathObject.VectorField -> VectorFieldInspector(
+            clip = clip,
+            obj = obj,
+            parameters = parameters,
+            scrubCtx = scrubCtx,
+            onUpdateClip = onUpdateClip,
+            onOpenComposer = onOpenComposer
+        )
+        is MathObject.WaveInterferenceField -> WaveInterferenceInspector(
+            clip = clip,
+            obj = obj,
+            parameters = parameters,
+            scrubCtx = scrubCtx,
+            onUpdateClip = onUpdateClip
+        )
+        is MathObject.SmartConnector -> SmartConnectorInspector(
+            clip = clip,
+            connector = obj,
+            allClips = allClips,
+            scrubCtx = scrubCtx,
+            onUpdate = { updatedConnector, recordUndo ->
+                onUpdateClip(clip.copy(mathObject = updatedConnector), recordUndo)
+            }
+        )
+        is MathObject.ParametricCurve -> ParametricCurveInspector(
+            clip = clip,
+            obj = obj,
+            is3DMode = is3DMode,
+            parameters = parameters,
+            scrubCtx = scrubCtx,
+            onUpdateClip = onUpdateClip,
+            onEnable3DMode = onEnable3DMode,
+            onOpenComposer = onOpenComposer
+        )
+        is MathObject.AngleArc -> AngleArcInspector(
+            clip = clip,
+            obj = obj,
+            allClips = allClips,
+            scrubCtx = scrubCtx,
+            onUpdateClip = onUpdateClip
+        )
+        is MathObject.NumberLine -> NumberLineInspector(
+            clip = clip,
+            nl = obj,
+            scrubCtx = scrubCtx,
+            onUpdateClip = onUpdateClip,
+            onOpenComposer = onOpenComposer
+        )
+        is MathObject.MathMatrixTable -> MathMatrixTableInspector(
+            clip = clip,
+            mat = obj,
+            parameters = parameters,
+            scrubCtx = scrubCtx,
+            onUpdateClip = onUpdateClip
+        )
+        is MathObject.FreehandDrawing -> FreehandDrawingInspector(
+            clip = clip,
+            drawing = obj,
+            isDrawMode = isDrawMode,
+            activeBrushStyle = activeBrushStyle,
+            activeInkColorHex = activeInkColorHex,
+            activeInkWidthScale = activeInkWidthScale,
+            scrubCtx = scrubCtx,
+            onEnterDrawMode = { onEnterDrawMode(clip.id) },
+            onExitDrawMode = onExitDrawMode,
+            onSetBrushStyle = onSetBrushStyle,
+            onSetInkColorHex = onSetInkColorHex,
+            onSetInkWidthScale = onSetInkWidthScale,
+            onUndoLastStroke = { onUndoLastStroke(clip.id) },
+            onClearAllStrokes = { onClearAllStrokes(clip.id) },
+            onUpdate = { updatedDrawing, recordUndo ->
+                onUpdateClip(clip.copy(mathObject = updatedDrawing), recordUndo)
+            }
+        )
+        is MathObject.Solid3D -> Solid3DInspector(
+            clip = clip,
+            solid = obj,
+            scrubCtx = scrubCtx,
+            onUpdateClip = onUpdateClip
         )
     }
 }
@@ -599,27 +807,32 @@ private fun EquationEditSection(
     is3DMode: Boolean,
     parameters: List<MathParameter>,
     latexPreviewCache: LatexBitmapCache,
+    scrubCtx: InspectorScrubContext,
     onUpdateClip: (MathClip, Boolean) -> Unit,
     onAddEquationStage: (String, Float) -> Unit,
     onUpdateEquationStage: (Int, EquationStage, Boolean) -> Unit,
     onRemoveEquationStage: (Int) -> Unit,
-    onOpenComposer: (MathComposerRequest) -> Unit,
-    onBeginSliderEdit: () -> Unit
+    onOpenComposer: (MathComposerRequest) -> Unit
 ) {
     val paramValues = remember(parameters, currentTimeSec) {
         ParameterEngine.evaluateParameters(parameters, currentTimeSec)
     }
     val resolvedLatex = remember(obj.latex, paramValues) {
-        ParameterEngine.substituteLatexParameters(obj.latex, paramValues)
+        val substituted = ParameterEngine.substituteLatexParameters(obj.latex, paramValues)
+        ExpressionToLatex.sanitizeLatexForLivePreview(substituted)
     }
     val previewBitmap = remember(resolvedLatex) {
         if (resolvedLatex.isNotBlank()) {
-            latexPreviewCache.getOrRender(resolvedLatex, 48f, TextPrimary.toArgb()).asImageBitmap()
+            latexPreviewCache.getOrRender(resolvedLatex, 56f, 0xFFFFFFFF.toInt()).asImageBitmap()
         } else null
     }
 
     // Primary Controls grouped in StudioCard
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
         Surface(
             onClick = {
                 onOpenComposer(
@@ -645,7 +858,7 @@ private fun EquationEditSection(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp, max = 76.dp),
+                        .height(64.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (previewBitmap != null) {
@@ -653,7 +866,7 @@ private fun EquationEditSection(
                             bitmap = previewBitmap,
                             contentDescription = "Equation preview",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxSize()
                         )
                     } else {
                         Text("Empty equation", color = TextSecondary, fontSize = 12.sp)
@@ -676,12 +889,15 @@ private fun EquationEditSection(
             }
         }
 
-        LabeledSlider(
+        InspectorParamRow(
+            id = "eq.fontSize",
             label = "Text Size",
             value = obj.fontSizePx,
             range = 28f..140f,
-            valueText = "${obj.fontSizePx.roundToInt()} px",
-            onStart = onBeginSliderEdit,
+            step = 2f,
+            defaultValue = 64f,
+            format = { "${it.roundToInt()} px" },
+            scrubCtx = scrubCtx,
             onValueChange = { size ->
                 onUpdateClip(clip.copy(mathObject = obj.copy(fontSizePx = size)), false)
             }
@@ -754,6 +970,32 @@ private fun EquationEditSection(
                             )
                         }
                     )
+                    InspectorParamRow(
+                        id = "eq.stage.$idx.time",
+                        label = "At Time",
+                        value = stage.timeOffsetSec,
+                        range = 0f..clip.durationSec.coerceAtLeast(0.5f),
+                        step = 0.1f,
+                        defaultValue = (clip.durationSec * 0.5f).coerceIn(0f, clip.durationSec.coerceAtLeast(0.5f)),
+                        format = { "${formatDecimal(it)}s" },
+                        scrubCtx = scrubCtx,
+                        onValueChange = { t ->
+                            onUpdateEquationStage(idx, stage.copy(timeOffsetSec = t), false)
+                        }
+                    )
+                    InspectorParamRow(
+                        id = "eq.stage.$idx.dur",
+                        label = "Morph Dur.",
+                        value = stage.morphDurationSec,
+                        range = 0.2f..3f,
+                        step = 0.1f,
+                        defaultValue = 0.8f,
+                        format = { "${formatDecimal(it)}s" },
+                        scrubCtx = scrubCtx,
+                        onValueChange = { d ->
+                            onUpdateEquationStage(idx, stage.copy(morphDurationSec = d), false)
+                        }
+                    )
                 }
             }
         }
@@ -766,16 +1008,20 @@ private fun CurveEditSection(
     obj: MathObject.FunctionGraph,
     parameters: List<MathParameter>,
     expressionValidator: ExpressionCache,
+    scrubCtx: InspectorScrubContext,
     onUpdateClip: (MathClip, Boolean) -> Unit,
-    onOpenComposer: (MathComposerRequest) -> Unit,
-    onBeginSliderEdit: () -> Unit
+    onOpenComposer: (MathComposerRequest) -> Unit
 ) {
     val paramNames = remember(parameters) { parameters.map { it.name }.toSet() }
     val isValid = remember(obj.expression, paramNames) {
         expressionValidator.isValid(obj.expression, paramNames)
     }
 
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
         FormulaPreviewBox(
             label = "Formula y = f(x, t)",
             value = obj.expression,
@@ -797,24 +1043,29 @@ private fun CurveEditSection(
                 )
             }
         )
-
-        LabeledSlider(
-            label = "Start x (Left)",
+        InspectorParamRow(
+            id = "curve.xMin",
+            label = "Start x",
             value = obj.xMin,
             range = -12f..-0.5f,
-            valueText = formatDecimal(obj.xMin),
-            onStart = onBeginSliderEdit,
+            step = 0.5f,
+            defaultValue = -6f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx,
             onValueChange = { v ->
                 val clamped = v.coerceAtMost(obj.xMax - 0.5f)
                 onUpdateClip(clip.copy(mathObject = obj.copy(xMin = clamped)), false)
             }
         )
-        LabeledSlider(
-            label = "End x (Right)",
+        InspectorParamRow(
+            id = "curve.xMax",
+            label = "End x",
             value = obj.xMax,
             range = 0.5f..12f,
-            valueText = formatDecimal(obj.xMax),
-            onStart = onBeginSliderEdit,
+            step = 0.5f,
+            defaultValue = 6f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx,
             onValueChange = { v ->
                 val clamped = v.coerceAtLeast(obj.xMin + 0.5f)
                 onUpdateClip(clip.copy(mathObject = obj.copy(xMax = clamped)), false)
@@ -829,16 +1080,20 @@ private fun Surface3DEditSection(
     obj: MathObject.Surface3D,
     parameters: List<MathParameter>,
     expressionValidator: ExpressionCache,
+    scrubCtx: InspectorScrubContext,
     onUpdateClip: (MathClip, Boolean) -> Unit,
-    onOpenComposer: (MathComposerRequest) -> Unit,
-    onBeginSliderEdit: () -> Unit
+    onOpenComposer: (MathComposerRequest) -> Unit
 ) {
     val paramNames = remember(parameters) { parameters.map { it.name }.toSet() }
     val isValid = remember(obj.expression, paramNames) {
         expressionValidator.isValid(obj.expression, paramNames)
     }
 
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
         FormulaPreviewBox(
             label = "Surface z = f(x, y, t)",
             value = obj.expression,
@@ -884,33 +1139,39 @@ private fun Surface3DEditSection(
     }
 
     CollapsibleSection(title = "Domain & Appearance", initiallyExpanded = false) {
-        LabeledSlider("X Min", obj.xMin, -8f..-0.5f, formatDecimal(obj.xMin), onBeginSliderEdit) {
+        InspectorParamRow("s3d.xMin", "X Min", obj.xMin, -8f..-0.5f, 0.25f, -3.5f, ::formatDecimal, scrubCtx) {
             onUpdateClip(clip.copy(mathObject = obj.copy(xMin = it.coerceAtMost(obj.xMax - 0.5f))), false)
         }
-        LabeledSlider("X Max", obj.xMax, 0.5f..8f, formatDecimal(obj.xMax), onBeginSliderEdit) {
+        InspectorParamRow("s3d.xMax", "X Max", obj.xMax, 0.5f..8f, 0.25f, 3.5f, ::formatDecimal, scrubCtx) {
             onUpdateClip(clip.copy(mathObject = obj.copy(xMax = it.coerceAtLeast(obj.xMin + 0.5f))), false)
         }
-        LabeledSlider("Y Min", obj.yMin, -8f..-0.5f, formatDecimal(obj.yMin), onBeginSliderEdit) {
+        InspectorParamRow("s3d.yMin", "Y Min", obj.yMin, -8f..-0.5f, 0.25f, -3.5f, ::formatDecimal, scrubCtx) {
             onUpdateClip(clip.copy(mathObject = obj.copy(yMin = it.coerceAtMost(obj.yMax - 0.5f))), false)
         }
-        LabeledSlider("Y Max", obj.yMax, 0.5f..8f, formatDecimal(obj.yMax), onBeginSliderEdit) {
+        InspectorParamRow("s3d.yMax", "Y Max", obj.yMax, 0.5f..8f, 0.25f, 3.5f, ::formatDecimal, scrubCtx) {
             onUpdateClip(clip.copy(mathObject = obj.copy(yMax = it.coerceAtLeast(obj.yMin + 0.5f))), false)
         }
-        LabeledSlider(
+        InspectorParamRow(
+            id = "s3d.res",
             label = "Grid Detail",
             value = obj.gridResolution.toFloat(),
             range = 10f..42f,
-            valueText = "${obj.gridResolution}×${obj.gridResolution}",
-            onStart = onBeginSliderEdit
+            step = 2f,
+            defaultValue = 26f,
+            format = { v -> val n = v.roundToInt(); "${n}×${n}" },
+            scrubCtx = scrubCtx
         ) {
-            onUpdateClip(clip.copy(mathObject = obj.copy(gridResolution = it.roundToInt())), false)
+            onUpdateClip(clip.copy(mathObject = obj.copy(gridResolution = it.roundToInt().coerceIn(10, 42))), false)
         }
-        LabeledSlider(
+        InspectorParamRow(
+            id = "s3d.alpha",
             label = "Fill Opacity",
             value = obj.fillAlpha,
             range = 0.1f..1f,
-            valueText = "${(obj.fillAlpha * 100).roundToInt()}%",
-            onStart = onBeginSliderEdit
+            step = 0.05f,
+            defaultValue = 0.78f,
+            format = { "${(it * 100f).roundToInt()}%" },
+            scrubCtx = scrubCtx
         ) {
             onUpdateClip(clip.copy(mathObject = obj.copy(fillAlpha = it)), false)
         }
@@ -943,10 +1204,14 @@ private fun Surface3DEditSection(
 private fun GraphPaperEditSection(
     clip: MathClip,
     obj: MathObject.CoordinateGrid,
-    onUpdateClip: (MathClip, Boolean) -> Unit,
-    onBeginSliderEdit: () -> Unit
+    scrubCtx: InspectorScrubContext,
+    onUpdateClip: (MathClip, Boolean) -> Unit
 ) {
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
         TogglePill("Show Axes", obj.showAxes) {
             onUpdateClip(clip.copy(mathObject = obj.copy(showAxes = it)), true)
         }
@@ -986,16 +1251,16 @@ private fun GraphPaperEditSection(
                 }
             }
 
-            LabeledSlider("i-hat X (a)", obj.iHatX, -3f..3f, formatDecimal(obj.iHatX), onBeginSliderEdit) {
+            InspectorParamRow("grid.ix", "i-hat X (a)", obj.iHatX, -3f..3f, 0.1f, 1f, ::formatDecimal, scrubCtx) {
                 onUpdateClip(clip.copy(mathObject = obj.copy(iHatX = it)), false)
             }
-            LabeledSlider("i-hat Y (c)", obj.iHatY, -3f..3f, formatDecimal(obj.iHatY), onBeginSliderEdit) {
+            InspectorParamRow("grid.iy", "i-hat Y (c)", obj.iHatY, -3f..3f, 0.1f, 0f, ::formatDecimal, scrubCtx) {
                 onUpdateClip(clip.copy(mathObject = obj.copy(iHatY = it)), false)
             }
-            LabeledSlider("j-hat X (b)", obj.jHatX, -3f..3f, formatDecimal(obj.jHatX), onBeginSliderEdit) {
+            InspectorParamRow("grid.jx", "j-hat X (b)", obj.jHatX, -3f..3f, 0.1f, 0f, ::formatDecimal, scrubCtx) {
                 onUpdateClip(clip.copy(mathObject = obj.copy(jHatX = it)), false)
             }
-            LabeledSlider("j-hat Y (d)", obj.jHatY, -3f..3f, formatDecimal(obj.jHatY), onBeginSliderEdit) {
+            InspectorParamRow("grid.jy", "j-hat Y (d)", obj.jHatY, -3f..3f, 0.1f, 1f, ::formatDecimal, scrubCtx) {
                 onUpdateClip(clip.copy(mathObject = obj.copy(jHatY = it)), false)
             }
         }
@@ -1009,33 +1274,37 @@ private fun VectorEditSection(
     is3DMode: Boolean,
     parameters: List<MathParameter>,
     expressionValidator: ExpressionCache,
+    scrubCtx: InspectorScrubContext,
     onUpdateClip: (MathClip, Boolean) -> Unit,
-    onOpenComposer: (MathComposerRequest) -> Unit,
-    onBeginSliderEdit: () -> Unit
+    onOpenComposer: (MathComposerRequest) -> Unit
 ) {
     val paramNames = remember(parameters) { parameters.map { it.name }.toSet() }
 
     // Primary Controls: Start/End X, Y (+ Z in 3D mode)
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
-        LabeledSlider("Start X", obj.startX, -6f..6f, formatDecimal(obj.startX), onBeginSliderEdit) {
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        InspectorParamRow("vec.sx", "Start X", obj.startX, -6f..6f, 0.1f, 0f, ::formatDecimal, scrubCtx) {
             onUpdateClip(clip.copy(mathObject = obj.copy(startX = it)), false)
         }
-        LabeledSlider("Start Y", obj.startY, -4f..4f, formatDecimal(obj.startY), onBeginSliderEdit) {
+        InspectorParamRow("vec.sy", "Start Y", obj.startY, -4f..4f, 0.1f, 0f, ::formatDecimal, scrubCtx) {
             onUpdateClip(clip.copy(mathObject = obj.copy(startY = it)), false)
         }
         if (is3DMode) {
-            LabeledSlider("Start Z", obj.startZ, -4f..4f, formatDecimal(obj.startZ), onBeginSliderEdit) {
+            InspectorParamRow("vec.sz", "Start Z", obj.startZ, -4f..4f, 0.1f, 0f, ::formatDecimal, scrubCtx) {
                 onUpdateClip(clip.copy(mathObject = obj.copy(startZ = it)), false)
             }
         }
-        LabeledSlider("Tip X", obj.endX, -6f..6f, formatDecimal(obj.endX), onBeginSliderEdit) {
+        InspectorParamRow("vec.ex", "Tip X", obj.endX, -6f..6f, 0.1f, 2f, ::formatDecimal, scrubCtx) {
             onUpdateClip(clip.copy(mathObject = obj.copy(endX = it)), false)
         }
-        LabeledSlider("Tip Y", obj.endY, -4f..4f, formatDecimal(obj.endY), onBeginSliderEdit) {
+        InspectorParamRow("vec.ey", "Tip Y", obj.endY, -4f..4f, 0.1f, 1f, ::formatDecimal, scrubCtx) {
             onUpdateClip(clip.copy(mathObject = obj.copy(endY = it)), false)
         }
         if (is3DMode) {
-            LabeledSlider("Tip Z", obj.endZ, -4f..4f, formatDecimal(obj.endZ), onBeginSliderEdit) {
+            InspectorParamRow("vec.ez", "Tip Z", obj.endZ, -4f..4f, 0.1f, 0f, ::formatDecimal, scrubCtx) {
                 onUpdateClip(clip.copy(mathObject = obj.copy(endZ = it)), false)
             }
         }
@@ -1113,12 +1382,12 @@ private fun PlainTextEditSection(
     currentTimeSec: Float,
     is3DMode: Boolean,
     parameters: List<MathParameter>,
+    scrubCtx: InspectorScrubContext,
     onUpdateClip: (MathClip, Boolean) -> Unit,
     onAddTextMorphStage: (String, Float) -> Unit,
     onUpdateTextMorphStage: (Int, TextMorphStage, Boolean) -> Unit,
     onRemoveTextMorphStage: (Int) -> Unit,
-    onOpenTextEditor: (PlainTextEditorRequest) -> Unit,
-    onBeginSliderEdit: () -> Unit
+    onOpenTextEditor: (PlainTextEditorRequest) -> Unit
 ) {
     val paramValues = remember(parameters, currentTimeSec) {
         ParameterEngine.evaluateParameters(parameters, currentTimeSec)
@@ -1127,7 +1396,11 @@ private fun PlainTextEditSection(
         ParameterEngine.substituteLatexParameters(obj.text, paramValues)
     }
 
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
         Surface(
             onClick = {
                 onOpenTextEditor(
@@ -1194,16 +1467,18 @@ private fun PlainTextEditSection(
             }
         }
 
-        LabeledSlider(
+        InspectorParamRow(
+            id = "text.fontSize",
             label = "Font Size",
             value = obj.fontSizeSp,
             range = 20f..120f,
-            valueText = "${obj.fontSizeSp.roundToInt()} sp",
-            onStart = onBeginSliderEdit,
-            onValueChange = { sz ->
-                onUpdateClip(clip.copy(mathObject = obj.copy(fontSizeSp = sz)), false)
-            }
-        )
+            step = 2f,
+            defaultValue = 52f,
+            format = { "${it.roundToInt()} sp" },
+            scrubCtx = scrubCtx
+        ) { sz ->
+            onUpdateClip(clip.copy(mathObject = obj.copy(fontSizeSp = sz)), false)
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1244,7 +1519,8 @@ private fun PlainTextEditSection(
         subtitle = if (obj.morphStages.isNotEmpty()) "${obj.morphStages.size} steps" else null,
         initiallyExpanded = false
     ) {
-        SegmentedPillRow(
+        Text("Morph Style", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        StudioChipGrid(
             options = listOf(
                 TextMorphStyle.WORD_GLIDE to "Word Glide",
                 TextMorphStyle.CHAR_GLIDE to "Letter Glide",
@@ -1311,26 +1587,30 @@ private fun PlainTextEditSection(
                         }
                     )
 
-                    LabeledSlider(
+                    InspectorParamRow(
+                        id = "text.stage.$idx.time",
                         label = "At Time",
                         value = stage.timeOffsetSec,
                         range = 0f..clip.durationSec.coerceAtLeast(0.5f),
-                        valueText = "${formatDecimal(stage.timeOffsetSec)}s",
-                        onStart = onBeginSliderEdit,
-                        onValueChange = { t ->
-                            onUpdateTextMorphStage(idx, stage.copy(timeOffsetSec = t), false)
-                        }
-                    )
-                    LabeledSlider(
-                        label = "Morph Duration",
+                        step = 0.1f,
+                        defaultValue = (clip.durationSec * 0.5f).coerceIn(0f, clip.durationSec.coerceAtLeast(0.5f)),
+                        format = { "${formatDecimal(it)}s" },
+                        scrubCtx = scrubCtx
+                    ) { t ->
+                        onUpdateTextMorphStage(idx, stage.copy(timeOffsetSec = t), false)
+                    }
+                    InspectorParamRow(
+                        id = "text.stage.$idx.dur",
+                        label = "Morph Dur.",
                         value = stage.morphDurationSec,
                         range = 0.2f..3f,
-                        valueText = "${formatDecimal(stage.morphDurationSec)}s",
-                        onStart = onBeginSliderEdit,
-                        onValueChange = { d ->
-                            onUpdateTextMorphStage(idx, stage.copy(morphDurationSec = d), false)
-                        }
-                    )
+                        step = 0.1f,
+                        defaultValue = 0.8f,
+                        format = { "${formatDecimal(it)}s" },
+                        scrubCtx = scrubCtx
+                    ) { d ->
+                        onUpdateTextMorphStage(idx, stage.copy(morphDurationSec = d), false)
+                    }
                 }
             }
         }
@@ -1344,12 +1624,12 @@ private fun ShapeEditSection(
     currentTimeSec: Float,
     parameters: List<MathParameter>,
     expressionValidator: ExpressionCache,
+    scrubCtx: InspectorScrubContext,
     onUpdateClip: (MathClip, Boolean) -> Unit,
     onAddShapeMorphStage: (Float) -> Unit,
     onUpdateShapeMorphStage: (Int, ShapeMorphStage, Boolean) -> Unit,
     onRemoveShapeMorphStage: (Int) -> Unit,
-    onOpenComposer: (MathComposerRequest) -> Unit,
-    onBeginSliderEdit: () -> Unit
+    onOpenComposer: (MathComposerRequest) -> Unit
 ) {
     val paramNames = remember(parameters) { parameters.map { it.name }.toSet() }
     val shapeOptions = remember {
@@ -1363,52 +1643,57 @@ private fun ShapeEditSection(
         )
     }
 
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            shapeOptions.forEach { (type, label) ->
-                QuickChip(label, selected = obj.shapeType == type) {
-                    onUpdateClip(clip.copy(mathObject = obj.copy(shapeType = type)), true)
-                }
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        Text("Shape Type", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        StudioChipGrid(
+            options = shapeOptions,
+            selected = obj.shapeType,
+            onSelect = { type ->
+                onUpdateClip(clip.copy(mathObject = obj.copy(shapeType = type)), true)
             }
-        }
+        )
 
         if (obj.shapeType == ShapeType.RECTANGLE) {
-            LabeledSlider("Width", obj.width, 0.3f..8f, formatDecimal(obj.width), onBeginSliderEdit) {
+            InspectorParamRow("shape.w", "Width", obj.width, 0.3f..8f, 0.1f, 2.4f, ::formatDecimal, scrubCtx) {
                 onUpdateClip(clip.copy(mathObject = obj.copy(width = it)), false)
             }
-            LabeledSlider("Height", obj.height, 0.3f..6f, formatDecimal(obj.height), onBeginSliderEdit) {
+            InspectorParamRow("shape.h", "Height", obj.height, 0.3f..6f, 0.1f, 1.6f, ::formatDecimal, scrubCtx) {
                 onUpdateClip(clip.copy(mathObject = obj.copy(height = it)), false)
             }
         } else {
-            LabeledSlider(
-                label = if (obj.shapeType == ShapeType.LINE || obj.shapeType == ShapeType.ARROW) "Length" else "Radius",
+            val isLen = obj.shapeType == ShapeType.LINE || obj.shapeType == ShapeType.ARROW
+            InspectorParamRow(
+                id = "shape.r",
+                label = if (isLen) "Length" else "Radius",
                 value = obj.radius,
                 range = 0.3f..6f,
-                valueText = formatDecimal(obj.radius),
-                onStart = onBeginSliderEdit,
-                onValueChange = { r ->
-                    onUpdateClip(clip.copy(mathObject = obj.copy(radius = r)), false)
-                }
-            )
+                step = 0.1f,
+                defaultValue = 1.5f,
+                format = ::formatDecimal,
+                scrubCtx = scrubCtx
+            ) { r ->
+                onUpdateClip(clip.copy(mathObject = obj.copy(radius = r)), false)
+            }
         }
 
         if (obj.shapeType == ShapeType.POLYGON || obj.shapeType == ShapeType.STAR) {
             if (obj.sidesExpr.isBlank()) {
-                LabeledSlider(
+                InspectorParamRow(
+                    id = "shape.sides",
                     label = "Sides",
                     value = obj.sides.toFloat(),
                     range = 3f..48f,
-                    valueText = obj.sides.toString(),
-                    onStart = onBeginSliderEdit,
-                    onValueChange = { s ->
-                        onUpdateClip(clip.copy(mathObject = obj.copy(sides = s.roundToInt().coerceIn(3, 64))), false)
-                    }
-                )
+                    step = 1f,
+                    defaultValue = 6f,
+                    format = { it.roundToInt().toString() },
+                    scrubCtx = scrubCtx
+                ) { s ->
+                    onUpdateClip(clip.copy(mathObject = obj.copy(sides = s.roundToInt().coerceIn(3, 64))), false)
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1441,11 +1726,15 @@ private fun ShapeEditSection(
                 )
             } else {
                 ExpressionOrSliderField(
+                    id = "shape.sidesExpr",
                     label = "Sides Formula",
                     expr = obj.sidesExpr,
                     range = 3f..48f,
+                    step = 1f,
+                    defaultValue = 6f,
                     integerSlider = true,
                     isValid = expressionValidator.isValid(obj.sidesExpr, paramNames),
+                    scrubCtx = scrubCtx,
                     onOpenComposer = {
                         onOpenComposer(
                             MathComposerRequest(
@@ -1458,7 +1747,6 @@ private fun ShapeEditSection(
                             )
                         )
                     },
-                    onBeginSliderEdit = onBeginSliderEdit,
                     onExprChange = { expr, undo ->
                         onUpdateClip(clip.copy(mathObject = obj.copy(sidesExpr = expr)), undo)
                     }
@@ -1523,85 +1811,92 @@ private fun ShapeEditSection(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        morphShapeChoices.forEach { (type, label) ->
-                            QuickChip(label, selected = stage.shapeType == type) {
-                                onUpdateShapeMorphStage(idx, stage.copy(shapeType = type), true)
-                            }
+                    StudioChipGrid(
+                        options = morphShapeChoices,
+                        selected = stage.shapeType,
+                        onSelect = { type ->
+                            onUpdateShapeMorphStage(idx, stage.copy(shapeType = type), true)
                         }
-                    }
+                    )
 
-                    LabeledSlider(
+                    InspectorParamRow(
+                        id = "shape.stage.$idx.time",
                         label = "At Time",
                         value = stage.timeOffsetSec,
                         range = 0f..clip.durationSec.coerceAtLeast(0.5f),
-                        valueText = "${formatDecimal(stage.timeOffsetSec)}s",
-                        onStart = onBeginSliderEdit,
-                        onValueChange = { t ->
-                            onUpdateShapeMorphStage(idx, stage.copy(timeOffsetSec = t), false)
-                        }
-                    )
-                    LabeledSlider(
-                        label = "Morph Duration",
+                        step = 0.1f,
+                        defaultValue = (clip.durationSec * 0.5f).coerceIn(0f, clip.durationSec.coerceAtLeast(0.5f)),
+                        format = { "${formatDecimal(it)}s" },
+                        scrubCtx = scrubCtx
+                    ) { t ->
+                        onUpdateShapeMorphStage(idx, stage.copy(timeOffsetSec = t), false)
+                    }
+                    InspectorParamRow(
+                        id = "shape.stage.$idx.dur",
+                        label = "Morph Dur.",
                         value = stage.morphDurationSec,
                         range = 0.2f..3f,
-                        valueText = "${formatDecimal(stage.morphDurationSec)}s",
-                        onStart = onBeginSliderEdit,
-                        onValueChange = { d ->
-                            onUpdateShapeMorphStage(idx, stage.copy(morphDurationSec = d), false)
-                        }
-                    )
+                        step = 0.1f,
+                        defaultValue = 1.0f,
+                        format = { "${formatDecimal(it)}s" },
+                        scrubCtx = scrubCtx
+                    ) { d ->
+                        onUpdateShapeMorphStage(idx, stage.copy(morphDurationSec = d), false)
+                    }
 
                     if (stage.shapeType == ShapeType.RECTANGLE) {
-                        LabeledSlider(
+                        InspectorParamRow(
+                            id = "shape.stage.$idx.w",
                             label = "Width",
                             value = stage.paramA * 2f,
                             range = 0.3f..8f,
-                            valueText = formatDecimal(stage.paramA * 2f),
-                            onStart = onBeginSliderEdit,
-                            onValueChange = { w ->
-                                onUpdateShapeMorphStage(idx, stage.copy(paramA = w * 0.5f), false)
-                            }
-                        )
-                        LabeledSlider(
+                            step = 0.1f,
+                            defaultValue = 3f,
+                            format = ::formatDecimal,
+                            scrubCtx = scrubCtx
+                        ) { w ->
+                            onUpdateShapeMorphStage(idx, stage.copy(paramA = w * 0.5f), false)
+                        }
+                        InspectorParamRow(
+                            id = "shape.stage.$idx.h",
                             label = "Height",
                             value = stage.paramB * 2f,
                             range = 0.3f..6f,
-                            valueText = formatDecimal(stage.paramB * 2f),
-                            onStart = onBeginSliderEdit,
-                            onValueChange = { h ->
-                                onUpdateShapeMorphStage(idx, stage.copy(paramB = h * 0.5f), false)
-                            }
-                        )
+                            step = 0.1f,
+                            defaultValue = 3f,
+                            format = ::formatDecimal,
+                            scrubCtx = scrubCtx
+                        ) { h ->
+                            onUpdateShapeMorphStage(idx, stage.copy(paramB = h * 0.5f), false)
+                        }
                     } else {
-                        LabeledSlider(
+                        InspectorParamRow(
+                            id = "shape.stage.$idx.r",
                             label = "Radius",
                             value = stage.paramA,
                             range = 0.3f..6f,
-                            valueText = formatDecimal(stage.paramA),
-                            onStart = onBeginSliderEdit,
-                            onValueChange = { r ->
-                                onUpdateShapeMorphStage(idx, stage.copy(paramA = r, paramB = r), false)
-                            }
-                        )
+                            step = 0.1f,
+                            defaultValue = 1.5f,
+                            format = ::formatDecimal,
+                            scrubCtx = scrubCtx
+                        ) { r ->
+                            onUpdateShapeMorphStage(idx, stage.copy(paramA = r, paramB = r), false)
+                        }
                     }
 
                     if (stage.shapeType == ShapeType.POLYGON || stage.shapeType == ShapeType.STAR) {
-                        LabeledSlider(
+                        InspectorParamRow(
+                            id = "shape.stage.$idx.sides",
                             label = "Sides",
                             value = stage.sides.toFloat(),
                             range = 3f..48f,
-                            valueText = stage.sides.toString(),
-                            onStart = onBeginSliderEdit,
-                            onValueChange = { s ->
-                                onUpdateShapeMorphStage(idx, stage.copy(sides = s.roundToInt().coerceIn(3, 64)), false)
-                            }
-                        )
+                            step = 1f,
+                            defaultValue = 6f,
+                            format = { it.roundToInt().toString() },
+                            scrubCtx = scrubCtx
+                        ) { s ->
+                            onUpdateShapeMorphStage(idx, stage.copy(sides = s.roundToInt().coerceIn(3, 64)), false)
+                        }
                     }
 
                     Row(
@@ -1653,56 +1948,57 @@ private fun ShapeEditSection(
                 ShapeCutMode.ANGLE_SPLIT to "2 Halves"
             )
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            cutModes.forEach { (mode, label) ->
-                QuickChip(label, selected = obj.cutMode == mode) {
-                    val nextFill = if (mode != ShapeCutMode.NONE && obj.fillAlpha < 0.25f) 0.55f else obj.fillAlpha
-                    onUpdateClip(clip.copy(mathObject = obj.copy(cutMode = mode, fillAlpha = nextFill)), true)
-                }
+        StudioChipGrid(
+            options = cutModes,
+            selected = obj.cutMode,
+            onSelect = { mode ->
+                val nextFill = if (mode != ShapeCutMode.NONE && obj.fillAlpha < 0.25f) 0.55f else obj.fillAlpha
+                onUpdateClip(clip.copy(mathObject = obj.copy(cutMode = mode, fillAlpha = nextFill)), true)
             }
-        }
+        )
 
         if (obj.cutMode != ShapeCutMode.NONE) {
             val pieceCount = if (obj.cutMode == ShapeCutMode.ANGLE_SPLIT) 2 else obj.cutCount.coerceIn(2, 12)
             if (obj.cutMode != ShapeCutMode.ANGLE_SPLIT) {
-                LabeledSlider(
+                InspectorParamRow(
+                    id = "shape.cutCount",
                     label = "Pieces",
                     value = pieceCount.toFloat(),
                     range = 2f..12f,
-                    valueText = pieceCount.toString(),
-                    onStart = onBeginSliderEdit,
-                    onValueChange = { c ->
-                        onUpdateClip(clip.copy(mathObject = obj.copy(cutCount = c.roundToInt().coerceIn(2, 12))), false)
-                    }
-                )
+                    step = 1f,
+                    defaultValue = 2f,
+                    format = { it.roundToInt().toString() },
+                    scrubCtx = scrubCtx
+                ) { c ->
+                    onUpdateClip(clip.copy(mathObject = obj.copy(cutCount = c.roundToInt().coerceIn(2, 12))), false)
+                }
             }
 
-            LabeledSlider(
+            InspectorParamRow(
+                id = "shape.cutAngle",
                 label = "Cut Angle",
                 value = obj.cutAngleDeg,
                 range = 0f..360f,
-                valueText = "${obj.cutAngleDeg.roundToInt()}°",
-                onStart = onBeginSliderEdit,
-                onValueChange = { deg ->
-                    onUpdateClip(clip.copy(mathObject = obj.copy(cutAngleDeg = deg)), false)
-                }
-            )
+                step = 5f,
+                defaultValue = 0f,
+                format = { "${it.roundToInt()}°" },
+                scrubCtx = scrubCtx
+            ) { deg ->
+                onUpdateClip(clip.copy(mathObject = obj.copy(cutAngleDeg = deg)), false)
+            }
 
-            LabeledSlider(
+            InspectorParamRow(
+                id = "shape.sliceGap",
                 label = "Piece Gap",
                 value = obj.sliceGap,
                 range = 0f..0.4f,
-                valueText = formatDecimal(obj.sliceGap),
-                onStart = onBeginSliderEdit,
-                onValueChange = { gap ->
-                    onUpdateClip(clip.copy(mathObject = obj.copy(sliceGap = gap)), false)
-                }
-            )
+                step = 0.02f,
+                defaultValue = 0f,
+                format = ::formatDecimal,
+                scrubCtx = scrubCtx
+            ) { gap ->
+                onUpdateClip(clip.copy(mathObject = obj.copy(sliceGap = gap)), false)
+            }
 
             var selectedPieceIdx by remember(clip.id, pieceCount) { mutableIntStateOf(0) }
             val activePieceIdx = selectedPieceIdx.coerceIn(0, pieceCount - 1)
@@ -1788,16 +2084,18 @@ private fun ShapeEditSection(
 
     // Advanced Accordion
     CollapsibleSection(title = "Advanced Options", initiallyExpanded = false) {
-        LabeledSlider(
+        InspectorParamRow(
+            id = "shape.fillAlpha",
             label = "Fill Opacity",
             value = obj.fillAlpha,
             range = 0f..1f,
-            valueText = "${(obj.fillAlpha * 100).roundToInt()}%",
-            onStart = onBeginSliderEdit,
-            onValueChange = { alpha ->
-                onUpdateClip(clip.copy(mathObject = obj.copy(fillAlpha = alpha)), false)
-            }
-        )
+            step = 0.05f,
+            defaultValue = 0.25f,
+            format = { "${(it * 100f).roundToInt()}%" },
+            scrubCtx = scrubCtx
+        ) { alpha ->
+            onUpdateClip(clip.copy(mathObject = obj.copy(fillAlpha = alpha)), false)
+        }
     }
 }
 
@@ -1808,13 +2106,17 @@ private fun TangentEditSection(
     graphClips: List<MathClip>,
     parameters: List<MathParameter>,
     expressionValidator: ExpressionCache,
+    scrubCtx: InspectorScrubContext,
     onUpdateClip: (MathClip, Boolean) -> Unit,
-    onOpenComposer: (MathComposerRequest) -> Unit,
-    onBeginSliderEdit: () -> Unit
+    onOpenComposer: (MathComposerRequest) -> Unit
 ) {
     val paramNames = remember(parameters) { parameters.map { it.name }.toSet() }
 
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
         CurveSelectorDropdown(
             graphClips = graphClips,
             selectedClipId = obj.targetGraphClipId,
@@ -1851,10 +2153,14 @@ private fun TangentEditSection(
         )
 
         ExpressionOrSliderField(
+            id = "tan.x",
             label = "Point x",
             expr = obj.xExpr,
             range = -6f..6f,
+            step = 0.1f,
+            defaultValue = 0f,
             isValid = expressionValidator.isValid(obj.xExpr, paramNames),
+            scrubCtx = scrubCtx,
             onOpenComposer = {
                 onOpenComposer(
                     MathComposerRequest(
@@ -1867,7 +2173,6 @@ private fun TangentEditSection(
                     )
                 )
             },
-            onBeginSliderEdit = onBeginSliderEdit,
             onExprChange = { newExpr, undo ->
                 onUpdateClip(clip.copy(mathObject = obj.copy(xExpr = newExpr)), undo)
             }
@@ -1875,10 +2180,14 @@ private fun TangentEditSection(
 
         if (obj.mode == DerivativeMode.SECANT) {
             ExpressionOrSliderField(
+                id = "tan.dx",
                 label = "Step dx",
                 expr = obj.dxExpr,
                 range = 0.05f..3f,
+                step = 0.05f,
+                defaultValue = 1.5f,
                 isValid = expressionValidator.isValid(obj.dxExpr, paramNames),
+                scrubCtx = scrubCtx,
                 onOpenComposer = {
                     onOpenComposer(
                         MathComposerRequest(
@@ -1891,7 +2200,6 @@ private fun TangentEditSection(
                         )
                     )
                 },
-                onBeginSliderEdit = onBeginSliderEdit,
                 onExprChange = { newExpr, undo ->
                     onUpdateClip(clip.copy(mathObject = obj.copy(dxExpr = newExpr)), undo)
                 }
@@ -1901,7 +2209,7 @@ private fun TangentEditSection(
 
     // Collapsed Accordion: Display Options
     CollapsibleSection(title = "Display Options", initiallyExpanded = false) {
-        LabeledSlider("Line Length", obj.lineLength, 1f..10f, formatDecimal(obj.lineLength), onBeginSliderEdit) {
+        InspectorParamRow("tan.len", "Line Length", obj.lineLength, 1f..10f, 0.25f, 4.5f, ::formatDecimal, scrubCtx) {
             onUpdateClip(clip.copy(mathObject = obj.copy(lineLength = it)), false)
         }
         TogglePill("Show Dots", obj.showPoints) {
@@ -1923,13 +2231,17 @@ private fun AreaEditSection(
     graphClips: List<MathClip>,
     parameters: List<MathParameter>,
     expressionValidator: ExpressionCache,
+    scrubCtx: InspectorScrubContext,
     onUpdateClip: (MathClip, Boolean) -> Unit,
-    onOpenComposer: (MathComposerRequest) -> Unit,
-    onBeginSliderEdit: () -> Unit
+    onOpenComposer: (MathComposerRequest) -> Unit
 ) {
     val paramNames = remember(parameters) { parameters.map { it.name }.toSet() }
 
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
         CurveSelectorDropdown(
             graphClips = graphClips,
             selectedClipId = obj.targetGraphClipId,
@@ -1971,10 +2283,14 @@ private fun AreaEditSection(
         )
 
         ExpressionOrSliderField(
+            id = "area.a",
             label = "Start (a)",
             expr = obj.xStartExpr,
             range = -8f..8f,
+            step = 0.1f,
+            defaultValue = 0f,
             isValid = expressionValidator.isValid(obj.xStartExpr, paramNames),
+            scrubCtx = scrubCtx,
             onOpenComposer = {
                 onOpenComposer(
                     MathComposerRequest(
@@ -1985,15 +2301,18 @@ private fun AreaEditSection(
                     )
                 )
             },
-            onBeginSliderEdit = onBeginSliderEdit,
             onExprChange = { e, undo -> onUpdateClip(clip.copy(mathObject = obj.copy(xStartExpr = e)), undo) }
         )
 
         ExpressionOrSliderField(
+            id = "area.b",
             label = "End (b)",
             expr = obj.xEndExpr,
             range = -8f..8f,
+            step = 0.1f,
+            defaultValue = 3.14f,
             isValid = expressionValidator.isValid(obj.xEndExpr, paramNames),
+            scrubCtx = scrubCtx,
             onOpenComposer = {
                 onOpenComposer(
                     MathComposerRequest(
@@ -2004,17 +2323,20 @@ private fun AreaEditSection(
                     )
                 )
             },
-            onBeginSliderEdit = onBeginSliderEdit,
             onExprChange = { e, undo -> onUpdateClip(clip.copy(mathObject = obj.copy(xEndExpr = e)), undo) }
         )
 
         if (obj.style != IntegralStyle.SMOOTH_AREA) {
             ExpressionOrSliderField(
+                id = "area.n",
                 label = "Bars (N)",
                 expr = obj.subdivisionsExpr,
                 range = 1f..100f,
+                step = 1f,
+                defaultValue = 8f,
                 integerSlider = true,
                 isValid = expressionValidator.isValid(obj.subdivisionsExpr, paramNames),
+                scrubCtx = scrubCtx,
                 onOpenComposer = {
                     onOpenComposer(
                         MathComposerRequest(
@@ -2025,7 +2347,6 @@ private fun AreaEditSection(
                         )
                     )
                 },
-                onBeginSliderEdit = onBeginSliderEdit,
                 onExprChange = { e, undo -> onUpdateClip(clip.copy(mathObject = obj.copy(subdivisionsExpr = e)), undo) }
             )
         }
@@ -2033,7 +2354,16 @@ private fun AreaEditSection(
 
     // Collapsed Accordion: Appearance Options
     CollapsibleSection(title = "Appearance Options", initiallyExpanded = false) {
-        LabeledSlider("Fill Opacity", obj.fillAlpha, 0.05f..1f, "${(obj.fillAlpha * 100).roundToInt()}%", onBeginSliderEdit) {
+        InspectorParamRow(
+            id = "area.alpha",
+            label = "Fill Opacity",
+            value = obj.fillAlpha,
+            range = 0.05f..1f,
+            step = 0.05f,
+            defaultValue = 0.45f,
+            format = { "${(it * 100f).roundToInt()}%" },
+            scrubCtx = scrubCtx
+        ) {
             onUpdateClip(clip.copy(mathObject = obj.copy(fillAlpha = it)), false)
         }
 
@@ -2069,26 +2399,2645 @@ private fun AreaEditSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DynamicalSystemInspector(
+    clip: MathClip,
+    obj: MathObject.DynamicalSystem,
+    parameters: List<MathParameter>,
+    scrubCtx: InspectorScrubContext,
+    onUpdateClip: (MathClip, Boolean) -> Unit,
+    onEnable3DMode: () -> Unit,
+    onOpenComposer: (MathComposerRequest) -> Unit
+) {
+    val paramNames = remember(parameters) { parameters.map { it.name }.toSet() }
+    val dxValid = remember(obj.dxDtExpr, paramNames) {
+        MathInputValidator.validateFormula(obj.dxDtExpr, paramNames).isValid
+    }
+    val dyValid = remember(obj.dyDtExpr, paramNames) {
+        MathInputValidator.validateFormula(obj.dyDtExpr, paramNames).isValid
+    }
+    val dzValid = remember(obj.dzDtExpr, paramNames) {
+        MathInputValidator.validateFormula(obj.dzDtExpr, paramNames).isValid
+    }
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        Text("Physics Presets", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            QuickChip(
+                text = "Lorenz Chaos (3D)",
+                selected = obj.dxDtExpr == "10 * (y - x)"
+            ) {
+                onEnable3DMode()
+                onUpdateClip(
+                    clip.copy(
+                        mathObject = obj.copy(
+                            dxDtExpr = "10 * (y - x)",
+                            dyDtExpr = "x * (28 - z) - y",
+                            dzDtExpr = "x * y - 2.667 * z",
+                            x0 = 0.1f, y0 = 0f, z0 = 0f,
+                            scaleFactor = 0.12f, timeScale = 1.5f
+                        )
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "Damped Spring",
+                selected = obj.dxDtExpr == "y" && obj.dyDtExpr == "-2 * x - 0.3 * y"
+            ) {
+                onUpdateClip(
+                    clip.copy(
+                        mathObject = obj.copy(
+                            dxDtExpr = "y",
+                            dyDtExpr = "-2 * x - 0.3 * y",
+                            dzDtExpr = "0",
+                            x0 = 2.5f, y0 = 0f, z0 = 0f,
+                            scaleFactor = 1.0f, timeScale = 2.0f
+                        )
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "Pendulum Phase",
+                selected = obj.dxDtExpr == "y" && obj.dyDtExpr == "-3 * sin(x) - 0.15 * y"
+            ) {
+                onUpdateClip(
+                    clip.copy(
+                        mathObject = obj.copy(
+                            dxDtExpr = "y",
+                            dyDtExpr = "-3 * sin(x) - 0.15 * y",
+                            dzDtExpr = "0",
+                            x0 = 2.2f, y0 = 0f, z0 = 0f,
+                            scaleFactor = 0.9f, timeScale = 2.0f
+                        )
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "Lotka-Volterra",
+                selected = obj.dxDtExpr == "1.2 * x - 0.6 * x * y"
+            ) {
+                onUpdateClip(
+                    clip.copy(
+                        mathObject = obj.copy(
+                            dxDtExpr = "1.2 * x - 0.6 * x * y",
+                            dyDtExpr = "0.3 * x * y - 0.8 * y",
+                            dzDtExpr = "0",
+                            x0 = 2f, y0 = 1f, z0 = 0f,
+                            scaleFactor = 0.65f, timeScale = 2.2f
+                        )
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "Air-Drag Projectile",
+                selected = obj.dxDtExpr == "-0.15 * x"
+            ) {
+                onUpdateClip(
+                    clip.copy(
+                        mathObject = obj.copy(
+                            dxDtExpr = "-0.15 * x",
+                            dyDtExpr = "-9.8 - 0.15 * y",
+                            dzDtExpr = "0",
+                            x0 = 8f, y0 = 12f, z0 = 0f,
+                            scaleFactor = 0.25f, timeScale = 1.2f
+                        )
+                    ),
+                    true
+                )
+            }
+        }
+
+        FormulaPreviewBox(
+            label = "dx/dt",
+            value = obj.dxDtExpr,
+            hintText = "Tap to edit dx/dt",
+            isError = !dxValid,
+            onClick = {
+                onOpenComposer(
+                    MathComposerRequest(
+                        title = "Edit dx/dt",
+                        initialValue = obj.dxDtExpr,
+                        mode = MathInputMode.FORMULA,
+                        onConfirm = { newExpr ->
+                            onUpdateClip(clip.copy(mathObject = obj.copy(dxDtExpr = newExpr)), true)
+                        }
+                    )
+                )
+            }
+        )
+        FormulaPreviewBox(
+            label = "dy/dt",
+            value = obj.dyDtExpr,
+            hintText = "Tap to edit dy/dt",
+            isError = !dyValid,
+            onClick = {
+                onOpenComposer(
+                    MathComposerRequest(
+                        title = "Edit dy/dt",
+                        initialValue = obj.dyDtExpr,
+                        mode = MathInputMode.FORMULA,
+                        onConfirm = { newExpr ->
+                            onUpdateClip(clip.copy(mathObject = obj.copy(dyDtExpr = newExpr)), true)
+                        }
+                    )
+                )
+            }
+        )
+        FormulaPreviewBox(
+            label = "dz/dt",
+            value = obj.dzDtExpr,
+            hintText = "Tap to edit dz/dt",
+            isError = !dzValid,
+            onClick = {
+                onOpenComposer(
+                    MathComposerRequest(
+                        title = "Edit dz/dt",
+                        initialValue = obj.dzDtExpr,
+                        mode = MathInputMode.FORMULA,
+                        onConfirm = { newExpr ->
+                            onUpdateClip(clip.copy(mathObject = obj.copy(dzDtExpr = newExpr)), true)
+                        }
+                    )
+                )
+            }
+        )
+
+        InspectorParamRow(
+            id = "ode.speed",
+            label = "Speed",
+            value = obj.timeScale,
+            range = 0.1f..5.0f,
+            step = 0.1f,
+            defaultValue = 1.5f,
+            format = { "${formatDecimal(it)}x" },
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(timeScale = it)), false)
+        }
+        InspectorParamRow(
+            id = "ode.scale",
+            label = "Scale",
+            value = obj.scaleFactor,
+            range = 0.02f..3.0f,
+            step = 0.02f,
+            defaultValue = 0.12f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(scaleFactor = it)), false)
+        }
+    }
+
+    CollapsibleSection(title = "Initial State & Trail", initiallyExpanded = false) {
+        InspectorParamRow(
+            id = "ode.x0",
+            label = "x0",
+            value = obj.x0,
+            range = -20f..20f,
+            step = 0.1f,
+            defaultValue = 0.1f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(x0 = it)), false)
+        }
+        InspectorParamRow(
+            id = "ode.y0",
+            label = "y0",
+            value = obj.y0,
+            range = -20f..20f,
+            step = 0.1f,
+            defaultValue = 0f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(y0 = it)), false)
+        }
+        InspectorParamRow(
+            id = "ode.z0",
+            label = "z0",
+            value = obj.z0,
+            range = -20f..20f,
+            step = 0.1f,
+            defaultValue = 0f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(z0 = it)), false)
+        }
+        InspectorParamRow(
+            id = "ode.trail",
+            label = "Trail Length",
+            value = obj.maxTrailPoints.toFloat(),
+            range = 100f..4000f,
+            step = 100f,
+            defaultValue = 1800f,
+            format = { "${it.roundToInt()}" },
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(maxTrailPoints = it.roundToInt().coerceIn(100, 4000))), false)
+        }
+        TogglePill("Show Glowing Head", obj.showParticle) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(showParticle = it)), true)
+        }
+        TogglePill("Show Velocity Arrow", obj.showVelocityVector) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(showVelocityVector = it)), true)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VectorFieldInspector(
+    clip: MathClip,
+    obj: MathObject.VectorField,
+    parameters: List<MathParameter>,
+    scrubCtx: InspectorScrubContext,
+    onUpdateClip: (MathClip, Boolean) -> Unit,
+    onOpenComposer: (MathComposerRequest) -> Unit
+) {
+    val paramNames = remember(parameters) { parameters.map { it.name }.toSet() }
+    val fxValid = remember(obj.fxExpr, paramNames) {
+        MathInputValidator.validateFormula(obj.fxExpr, paramNames).isValid
+    }
+    val fyValid = remember(obj.fyExpr, paramNames) {
+        MathInputValidator.validateFormula(obj.fyExpr, paramNames).isValid
+    }
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        Text("Field Presets", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            QuickChip(
+                text = "Swirl Vortex",
+                selected = obj.fxExpr == "-y" && obj.fyExpr == "x"
+            ) {
+                onUpdateClip(clip.copy(mathObject = obj.copy(fxExpr = "-y", fyExpr = "x")), true)
+            }
+            QuickChip(
+                text = "Electric Dipole",
+                selected = obj.fxExpr.contains("(x+1.5)")
+            ) {
+                onUpdateClip(
+                    clip.copy(
+                        mathObject = obj.copy(
+                            fxExpr = "(x+1.5)/(((x+1.5)^2 + y^2 + 0.35)^1.5) - (x-1.5)/(((x-1.5)^2 + y^2 + 0.35)^1.5)",
+                            fyExpr = "y/(((x+1.5)^2 + y^2 + 0.35)^1.5) - y/(((x-1.5)^2 + y^2 + 0.35)^1.5)"
+                        )
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "Gravity Sink",
+                selected = obj.fxExpr == "-x / ((x^2 + y^2 + 0.4)^1.5)"
+            ) {
+                onUpdateClip(
+                    clip.copy(
+                        mathObject = obj.copy(
+                            fxExpr = "-x / ((x^2 + y^2 + 0.4)^1.5)",
+                            fyExpr = "-y / ((x^2 + y^2 + 0.4)^1.5)"
+                        )
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "Saddle Flow",
+                selected = obj.fxExpr == "x" && obj.fyExpr == "-y"
+            ) {
+                onUpdateClip(clip.copy(mathObject = obj.copy(fxExpr = "x", fyExpr = "-y")), true)
+            }
+        }
+
+        FormulaPreviewBox(
+            label = "Fx(x, y)",
+            value = obj.fxExpr,
+            hintText = "Tap to edit Fx",
+            isError = !fxValid,
+            onClick = {
+                onOpenComposer(
+                    MathComposerRequest(
+                        title = "Edit Fx(x, y)",
+                        initialValue = obj.fxExpr,
+                        mode = MathInputMode.FORMULA,
+                        onConfirm = { newExpr ->
+                            onUpdateClip(clip.copy(mathObject = obj.copy(fxExpr = newExpr)), true)
+                        }
+                    )
+                )
+            }
+        )
+        FormulaPreviewBox(
+            label = "Fy(x, y)",
+            value = obj.fyExpr,
+            hintText = "Tap to edit Fy",
+            isError = !fyValid,
+            onClick = {
+                onOpenComposer(
+                    MathComposerRequest(
+                        title = "Edit Fy(x, y)",
+                        initialValue = obj.fyExpr,
+                        mode = MathInputMode.FORMULA,
+                        onConfirm = { newExpr ->
+                            onUpdateClip(clip.copy(mathObject = obj.copy(fyExpr = newExpr)), true)
+                        }
+                    )
+                )
+            }
+        )
+
+        TogglePill("Show Arrows", obj.showArrows) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(showArrows = it)), true)
+        }
+        TogglePill("Animated Streamlines", obj.showStreamlines) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(showStreamlines = it)), true)
+        }
+        TogglePill("Color by Strength", obj.colorByMagnitude) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(colorByMagnitude = it)), true)
+        }
+
+        InspectorParamRow(
+            id = "vfield.spacing",
+            label = "Grid Spacing",
+            value = obj.gridSpacing,
+            range = 0.4f..2.0f,
+            step = 0.1f,
+            defaultValue = 0.9f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(gridSpacing = it.coerceIn(0.4f, 2.0f))), false)
+        }
+        InspectorParamRow(
+            id = "vfield.speed",
+            label = "Flow Speed",
+            value = obj.flowSpeed,
+            range = 0.1f..3.0f,
+            step = 0.1f,
+            defaultValue = 0.8f,
+            format = { "${formatDecimal(it)}x" },
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(flowSpeed = it)), false)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WaveInterferenceInspector(
+    clip: MathClip,
+    obj: MathObject.WaveInterferenceField,
+    parameters: List<MathParameter>,
+    scrubCtx: InspectorScrubContext,
+    onUpdateClip: (MathClip, Boolean) -> Unit
+) {
+    var trackerTarget by remember { mutableStateOf<String?>(null) }
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        Text("Wave Presets", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            QuickChip(text = "Double-Slit", selected = obj.slitCount == 2) {
+                onUpdateClip(
+                    clip.copy(
+                        mathObject = obj.copy(
+                            slitCount = 2,
+                            slitSeparationExpr = "1.8",
+                            wavelengthExpr = "0.75"
+                        )
+                    ),
+                    true
+                )
+            }
+            QuickChip(text = "Single-Slit Diffraction", selected = obj.slitCount == 1) {
+                onUpdateClip(
+                    clip.copy(
+                        mathObject = obj.copy(
+                            slitCount = 1,
+                            slitSeparationExpr = "1.4",
+                            wavelengthExpr = "0.65"
+                        )
+                    ),
+                    true
+                )
+            }
+            QuickChip(text = "Triple-Slit Grating", selected = obj.slitCount == 3) {
+                onUpdateClip(
+                    clip.copy(
+                        mathObject = obj.copy(
+                            slitCount = 3,
+                            slitSeparationExpr = "1.4",
+                            wavelengthExpr = "0.7"
+                        )
+                    ),
+                    true
+                )
+            }
+        }
+
+        InspectorParamRow(
+            id = "wave.slits",
+            label = "Slits (1–4)",
+            value = obj.slitCount.toFloat(),
+            range = 1f..4f,
+            step = 1f,
+            defaultValue = 2f,
+            format = { "${it.roundToInt()}" },
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(slitCount = it.roundToInt().coerceIn(1, 4))), false)
+        }
+
+        LinkedExpressionParameterRow(
+            id = "wave.gap",
+            label = "Slit Gap",
+            expr = obj.slitSeparationExpr,
+            range = 0.3f..4.0f,
+            step = 0.1f,
+            defaultValue = 1.8f,
+            scrubCtx = scrubCtx,
+            onNumericChange = {
+                onUpdateClip(clip.copy(mathObject = obj.copy(slitSeparationExpr = formatDecimal(it))), false)
+            },
+            onLinkTrackerClick = { trackerTarget = "slitGap" }
+        )
+
+        LinkedExpressionParameterRow(
+            id = "wave.lambda",
+            label = "Wavelength",
+            expr = obj.wavelengthExpr,
+            range = 0.2f..3.0f,
+            step = 0.05f,
+            defaultValue = 0.75f,
+            scrubCtx = scrubCtx,
+            onNumericChange = {
+                onUpdateClip(clip.copy(mathObject = obj.copy(wavelengthExpr = formatDecimal(it))), false)
+            },
+            onLinkTrackerClick = { trackerTarget = "wavelength" }
+        )
+
+        InspectorParamRow(
+            id = "wave.speed",
+            label = "Wave Speed",
+            value = obj.waveSpeed,
+            range = 0.5f..6.0f,
+            step = 0.25f,
+            defaultValue = 2.5f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(waveSpeed = it)), false)
+        }
+
+        TogglePill("Show Barrier", obj.showBarrier) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(showBarrier = it)), true)
+        }
+        TogglePill("Detector Fringe Screen", obj.showDetectorScreen) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(showDetectorScreen = it)), true)
+        }
+    }
+
+    trackerTarget?.let { target ->
+        val currentExpr = if (target == "slitGap") obj.slitSeparationExpr else obj.wavelengthExpr
+        val isLinked = currentExpr.trim().toFloatOrNull() == null
+        AlertDialog(
+            onDismissRequest = { trackerTarget = null },
+            containerColor = PanelSurface,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            title = { Text("Link Slider Variable", fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (parameters.isEmpty()) {
+                        Text(
+                            text = "No animated sliders exist yet. Add one from the Add (+) deck under Motion & Sound.",
+                            fontSize = 12.sp
+                        )
+                    } else {
+                        parameters.forEach { param ->
+                            OutlinedButton(
+                                onClick = {
+                                    onUpdateClip(
+                                        clip.copy(
+                                            mathObject = if (target == "slitGap") {
+                                                obj.copy(slitSeparationExpr = param.name)
+                                            } else {
+                                                obj.copy(wavelengthExpr = param.name)
+                                            }
+                                        ),
+                                        true
+                                    )
+                                    trackerTarget = null
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(0.5.dp, AccentPrimary.copy(alpha = 0.6f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "${param.name}  (default: ${formatDecimal(param.defaultValue)})",
+                                    color = AccentPrimary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                    if (isLinked) {
+                        TextButton(
+                            onClick = {
+                                onUpdateClip(
+                                    clip.copy(
+                                        mathObject = if (target == "slitGap") {
+                                            obj.copy(slitSeparationExpr = "1.80")
+                                        } else {
+                                            obj.copy(wavelengthExpr = "0.75")
+                                        }
+                                    ),
+                                    true
+                                )
+                                trackerTarget = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Unlink & Reset to Number", color = AccentGold, fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { trackerTarget = null }) {
+                    Text("Close", color = TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun LinkedExpressionParameterRow(
+    id: String,
+    label: String,
+    expr: String,
+    range: ClosedFloatingPointRange<Float>,
+    step: Float,
+    defaultValue: Float,
+    scrubCtx: InspectorScrubContext,
+    onNumericChange: (Float) -> Unit,
+    onLinkTrackerClick: () -> Unit
+) {
+    val numeric = expr.trim().toFloatOrNull()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(modifier = Modifier.weight(1f)) {
+            if (numeric != null) {
+                InspectorParamRow(
+                    id = id,
+                    label = label,
+                    value = numeric,
+                    range = range,
+                    step = step,
+                    defaultValue = defaultValue,
+                    format = ::formatDecimal,
+                    scrubCtx = scrubCtx,
+                    onValueChange = onNumericChange
+                )
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CardSurface,
+                    border = BorderStroke(0.5.dp, AccentPrimary.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(label, color = TextPrimary, fontSize = 13.sp)
+                        Text(
+                            text = "Linked: $expr",
+                            color = AccentPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+        IconButton(
+            onClick = onLinkTrackerClick,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Link,
+                contentDescription = "Link Slider Variable",
+                tint = if (numeric == null) AccentPrimary else TextSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SmartConnectorInspector(
+    clip: MathClip,
+    connector: MathObject.SmartConnector,
+    allClips: List<MathClip>,
+    scrubCtx: InspectorScrubContext,
+    onUpdate: (MathObject.SmartConnector, Boolean) -> Unit
+) {
+    val linkableClips = remember(clip.id, allClips) {
+        allClips.filter { it.id != clip.id }
+    }
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(Modifier.weight(1f)) {
+                ClipPickerDropdown(
+                    label = "Start Object",
+                    selectedClipId = connector.fromClipId,
+                    noneLabel = "Free Point",
+                    clips = linkableClips,
+                    onSelect = { onUpdate(connector.copy(fromClipId = it), true) }
+                )
+            }
+            Box(Modifier.weight(1f)) {
+                ClipPickerDropdown(
+                    label = "End Object",
+                    selectedClipId = connector.toClipId,
+                    noneLabel = "Free Point",
+                    clips = linkableClips,
+                    onSelect = { onUpdate(connector.copy(toClipId = it), true) }
+                )
+            }
+        }
+
+        Text("Connector Style", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            ConnectorStyle.entries.forEach { style ->
+                QuickChip(
+                    text = style.label,
+                    selected = connector.style == style
+                ) {
+                    onUpdate(connector.copy(style = style), true)
+                }
+            }
+        }
+
+        TogglePill("Show Live Distance", connector.showLiveDistance) {
+            onUpdate(connector.copy(showLiveDistance = it), true)
+        }
+
+        OutlinedTextField(
+            value = connector.labelText,
+            onValueChange = { onUpdate(connector.copy(labelText = it), false) },
+            label = { Text("Label (supports {{dist:1}}, {{dist:2}})", fontSize = 11.sp) },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = AccentPrimary,
+                unfocusedBorderColor = SubtleDivider,
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary,
+                focusedLabelColor = AccentPrimary,
+                unfocusedLabelColor = TextSecondary,
+                cursorColor = AccentPrimary
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+
+    CollapsibleSection(
+        title = "Connector Details",
+        initiallyExpanded = false
+    ) {
+        InspectorParamRow(
+            id = "conn.endPad",
+            label = "End Gap",
+            value = connector.endPadding,
+            range = 0f..1.5f,
+            step = 0.05f,
+            defaultValue = 0.25f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) {
+            onUpdate(connector.copy(endPadding = it), false)
+        }
+        if (connector.style == ConnectorStyle.SPRING) {
+            InspectorParamRow(
+                id = "conn.coils",
+                label = "Coils",
+                value = connector.coilCount.toFloat(),
+                range = 3f..20f,
+                step = 1f,
+                defaultValue = 8f,
+                format = { "${it.roundToInt()}" },
+                scrubCtx = scrubCtx
+            ) {
+                onUpdate(connector.copy(coilCount = it.roundToInt().coerceIn(3, 20)), false)
+            }
+        }
+        if (connector.style == ConnectorStyle.SPRING || connector.style == ConnectorStyle.CURLY_BRACE) {
+            InspectorParamRow(
+                id = "conn.amp",
+                label = "Width / Depth",
+                value = connector.coilAmplitude,
+                range = 0.08f..1.0f,
+                step = 0.02f,
+                defaultValue = 0.22f,
+                format = ::formatDecimal,
+                scrubCtx = scrubCtx
+            ) {
+                onUpdate(connector.copy(coilAmplitude = it), false)
+            }
+        }
+        if (connector.fromClipId.isBlank()) {
+            InspectorParamRow(
+                id = "conn.sx",
+                label = "Start X",
+                value = connector.startX,
+                range = -8f..8f,
+                step = 0.25f,
+                defaultValue = -2f,
+                format = ::formatDecimal,
+                scrubCtx = scrubCtx
+            ) {
+                onUpdate(connector.copy(startX = it), false)
+            }
+            InspectorParamRow(
+                id = "conn.sy",
+                label = "Start Y",
+                value = connector.startY,
+                range = -5f..5f,
+                step = 0.25f,
+                defaultValue = 0f,
+                format = ::formatDecimal,
+                scrubCtx = scrubCtx
+            ) {
+                onUpdate(connector.copy(startY = it), false)
+            }
+        }
+        if (connector.toClipId.isBlank()) {
+            InspectorParamRow(
+                id = "conn.ex",
+                label = "End X",
+                value = connector.endX,
+                range = -8f..8f,
+                step = 0.25f,
+                defaultValue = 2f,
+                format = ::formatDecimal,
+                scrubCtx = scrubCtx
+            ) {
+                onUpdate(connector.copy(endX = it), false)
+            }
+            InspectorParamRow(
+                id = "conn.ey",
+                label = "End Y",
+                value = connector.endY,
+                range = -5f..5f,
+                step = 0.25f,
+                defaultValue = 0f,
+                format = ::formatDecimal,
+                scrubCtx = scrubCtx
+            ) {
+                onUpdate(connector.copy(endY = it), false)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ParametricCurveInspector(
+    clip: MathClip,
+    obj: MathObject.ParametricCurve,
+    is3DMode: Boolean,
+    parameters: List<MathParameter>,
+    scrubCtx: InspectorScrubContext,
+    onUpdateClip: (MathClip, Boolean) -> Unit,
+    onEnable3DMode: () -> Unit,
+    onOpenComposer: (MathComposerRequest) -> Unit
+) {
+    val paramNames = remember(parameters) { parameters.map { it.name }.toSet() }
+    val xValid = remember(obj.xExpr, paramNames) {
+        MathInputValidator.validateFormula(obj.xExpr, paramNames).isValid
+    }
+    val yValid = remember(obj.yExpr, paramNames) {
+        MathInputValidator.validateFormula(obj.yExpr, paramNames).isValid
+    }
+    val zValid = remember(obj.zExpr, paramNames) {
+        MathInputValidator.validateFormula(obj.zExpr, paramNames).isValid
+    }
+    val uMinValid = remember(obj.uMinExpr, paramNames) {
+        MathInputValidator.validateFormula(obj.uMinExpr, paramNames).isValid
+    }
+    val uMaxValid = remember(obj.uMaxExpr, paramNames) {
+        MathInputValidator.validateFormula(obj.uMaxExpr, paramNames).isValid
+    }
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        Text("Parametric Presets", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            QuickChip(
+                text = "Circle",
+                selected = obj.xExpr == "2.2 * cos(u)" && obj.yExpr == "2.2 * sin(u)"
+            ) {
+                onUpdateClip(
+                    clip.copy(
+                        name = "Circle",
+                        mathObject = obj.copy(
+                            xExpr = "2.2 * cos(u)",
+                            yExpr = "2.2 * sin(u)",
+                            zExpr = "0",
+                            uMinExpr = "0",
+                            uMaxExpr = "6.2832"
+                        )
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "Lissajous",
+                selected = obj.xExpr == "2.8 * sin(3 * u + t)"
+            ) {
+                onUpdateClip(
+                    clip.copy(
+                        name = "Lissajous",
+                        mathObject = obj.copy(
+                            xExpr = "2.8 * sin(3 * u + t)",
+                            yExpr = "2.0 * sin(2 * u)",
+                            zExpr = "0",
+                            uMinExpr = "0",
+                            uMaxExpr = "6.2832"
+                        )
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "3D Helix",
+                selected = obj.zExpr == "0.25 * u - 1.5"
+            ) {
+                onEnable3DMode()
+                onUpdateClip(
+                    clip.copy(
+                        name = "3D Helix",
+                        mathObject = obj.copy(
+                            xExpr = "1.8 * cos(u)",
+                            yExpr = "1.8 * sin(u)",
+                            zExpr = "0.25 * u - 1.5",
+                            uMinExpr = "0",
+                            uMaxExpr = "12.5664"
+                        )
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "Rose Curve",
+                selected = obj.xExpr == "2.4 * cos(4 * u) * cos(u)"
+            ) {
+                onUpdateClip(
+                    clip.copy(
+                        name = "Rose Curve",
+                        mathObject = obj.copy(
+                            xExpr = "2.4 * cos(4 * u) * cos(u)",
+                            yExpr = "2.4 * cos(4 * u) * sin(u)",
+                            zExpr = "0",
+                            uMinExpr = "0",
+                            uMaxExpr = "6.2832"
+                        )
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "Cycloid",
+                selected = obj.xExpr == "0.65 * (u - sin(u)) - 3.5"
+            ) {
+                onUpdateClip(
+                    clip.copy(
+                        name = "Cycloid",
+                        mathObject = obj.copy(
+                            xExpr = "0.65 * (u - sin(u)) - 3.5",
+                            yExpr = "0.65 * (1 - cos(u)) - 1.0",
+                            zExpr = "0",
+                            uMinExpr = "0",
+                            uMaxExpr = "12.5664"
+                        )
+                    ),
+                    true
+                )
+            }
+        }
+
+        FormulaPreviewBox(
+            label = "x(u, t)",
+            value = obj.xExpr,
+            hintText = "Tap to edit x(u, t)",
+            isError = !xValid,
+            onClick = {
+                onOpenComposer(
+                    MathComposerRequest(
+                        title = "Edit Parametric x(u, t)",
+                        initialValue = obj.xExpr,
+                        mode = MathInputMode.FORMULA,
+                        onConfirm = { expr ->
+                            onUpdateClip(clip.copy(mathObject = obj.copy(xExpr = expr)), true)
+                        }
+                    )
+                )
+            }
+        )
+
+        FormulaPreviewBox(
+            label = "y(u, t)",
+            value = obj.yExpr,
+            hintText = "Tap to edit y(u, t)",
+            isError = !yValid,
+            onClick = {
+                onOpenComposer(
+                    MathComposerRequest(
+                        title = "Edit Parametric y(u, t)",
+                        initialValue = obj.yExpr,
+                        mode = MathInputMode.FORMULA,
+                        onConfirm = { expr ->
+                            onUpdateClip(clip.copy(mathObject = obj.copy(yExpr = expr)), true)
+                        }
+                    )
+                )
+            }
+        )
+
+        ExpressionOrSliderField(
+            id = "paramCurve.uMin",
+            label = "u Min",
+            expr = obj.uMinExpr,
+            range = -20f..20f,
+            step = 0.25f,
+            defaultValue = 0f,
+            isValid = uMinValid,
+            scrubCtx = scrubCtx,
+            onOpenComposer = {
+                onOpenComposer(
+                    MathComposerRequest(
+                        title = "Edit Parameter u Min",
+                        initialValue = obj.uMinExpr,
+                        mode = MathInputMode.FORMULA,
+                        onConfirm = { expr ->
+                            onUpdateClip(clip.copy(mathObject = obj.copy(uMinExpr = expr)), true)
+                        }
+                    )
+                )
+            },
+            onExprChange = { expr, undo ->
+                onUpdateClip(clip.copy(mathObject = obj.copy(uMinExpr = expr)), undo)
+            }
+        )
+
+        ExpressionOrSliderField(
+            id = "paramCurve.uMax",
+            label = "u Max",
+            expr = obj.uMaxExpr,
+            range = -20f..25f,
+            step = 0.25f,
+            defaultValue = 6.2832f,
+            isValid = uMaxValid,
+            scrubCtx = scrubCtx,
+            onOpenComposer = {
+                onOpenComposer(
+                    MathComposerRequest(
+                        title = "Edit Parameter u Max",
+                        initialValue = obj.uMaxExpr,
+                        mode = MathInputMode.FORMULA,
+                        onConfirm = { expr ->
+                            onUpdateClip(clip.copy(mathObject = obj.copy(uMaxExpr = expr)), true)
+                        }
+                    )
+                )
+            },
+            onExprChange = { expr, undo ->
+                onUpdateClip(clip.copy(mathObject = obj.copy(uMaxExpr = expr)), undo)
+            }
+        )
+
+        TogglePill("Show Tracing Dot", obj.showTracingDot) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(showTracingDot = it)), true)
+        }
+
+        Text("End Gradient Color", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MathPalette.allSwatches.forEach { swatchInt ->
+                val swatchLong = swatchInt.toLong() and 0xFFFFFFFFL
+                val selected = (obj.endColorHex and 0xFFFFFFFFL) == swatchLong
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color(swatchInt))
+                        .border(if (selected) 2.5.dp else 1.dp, if (selected) Color.White else SubtleDivider, CircleShape)
+                        .clickable {
+                            onUpdateClip(clip.copy(mathObject = obj.copy(endColorHex = swatchLong)), true)
+                        }
+                )
+            }
+        }
+    }
+
+    CollapsibleSection(
+        title = "3D Height z(u) & Detail",
+        initiallyExpanded = is3DMode
+    ) {
+        FormulaPreviewBox(
+            label = "z(u, t)",
+            value = obj.zExpr,
+            hintText = "Tap to edit z(u, t)",
+            isError = !zValid,
+            onClick = {
+                onOpenComposer(
+                    MathComposerRequest(
+                        title = "Edit Parametric z(u, t)",
+                        initialValue = obj.zExpr,
+                        mode = MathInputMode.FORMULA,
+                        onConfirm = { expr ->
+                            onUpdateClip(clip.copy(mathObject = obj.copy(zExpr = expr)), true)
+                        }
+                    )
+                )
+            }
+        )
+
+        InspectorParamRow(
+            id = "paramCurve.samples",
+            label = "Samples",
+            value = obj.samples.toFloat(),
+            range = 32f..480f,
+            step = 16f,
+            defaultValue = 200f,
+            format = { "${it.roundToInt()}" },
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(samples = it.roundToInt().coerceIn(32, 480))), false)
+        }
+    }
+}
+
+@Composable
+private fun AngleArcInspector(
+    clip: MathClip,
+    obj: MathObject.AngleArc,
+    allClips: List<MathClip>,
+    scrubCtx: InspectorScrubContext,
+    onUpdateClip: (MathClip, Boolean) -> Unit
+) {
+    val vectorClips = remember(allClips) {
+        allClips.filter { it.mathObject is MathObject.MathVector }
+    }
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(Modifier.weight(1f)) {
+                ClipPickerDropdown(
+                    label = "Vector A",
+                    selectedClipId = obj.vectorAClipId,
+                    noneLabel = "Custom Angle",
+                    clips = vectorClips,
+                    onSelect = { onUpdateClip(clip.copy(mathObject = obj.copy(vectorAClipId = it)), true) }
+                )
+            }
+            Box(Modifier.weight(1f)) {
+                ClipPickerDropdown(
+                    label = "Vector B",
+                    selectedClipId = obj.vectorBClipId,
+                    noneLabel = "Custom Angle",
+                    clips = vectorClips,
+                    onSelect = { onUpdateClip(clip.copy(mathObject = obj.copy(vectorBClipId = it)), true) }
+                )
+            }
+        }
+
+        Text("Angle Unit", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        StudioSegmentedToggle(
+            options = listOf(false to "Degrees", true to "Radians"),
+            selected = obj.useRadians,
+            onSelect = { onUpdateClip(clip.copy(mathObject = obj.copy(useRadians = it)), true) },
+            height = 28.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        TogglePill("Right-Angle Box (90°)", obj.showRightAngleBox) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(showRightAngleBox = it)), true)
+        }
+        TogglePill("Outer Reflex Angle", obj.useReflexAngle) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(useReflexAngle = it)), true)
+        }
+        TogglePill("Show Angle Label", obj.showLabel) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(showLabel = it)), true)
+        }
+
+        OutlinedTextField(
+            value = obj.customLabel,
+            onValueChange = { onUpdateClip(clip.copy(mathObject = obj.copy(customLabel = it)), false) },
+            label = { Text("Custom Label (e.g. θ = {{angle:1}})", fontSize = 11.sp) },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = AccentPrimary,
+                unfocusedBorderColor = SubtleDivider,
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary,
+                focusedLabelColor = AccentPrimary,
+                unfocusedLabelColor = TextSecondary,
+                cursorColor = AccentPrimary
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        InspectorParamRow(
+            id = "arc.radius",
+            label = "Arc Radius",
+            value = obj.arcRadius,
+            range = 0.2f..3.0f,
+            step = 0.05f,
+            defaultValue = 0.75f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(arcRadius = it)), false)
+        }
+
+        InspectorParamRow(
+            id = "arc.alpha",
+            label = "Fill Opacity",
+            value = obj.fillAlpha,
+            range = 0f..0.8f,
+            step = 0.05f,
+            defaultValue = 0.22f,
+            format = { "${(it * 100f).roundToInt()}%" },
+            scrubCtx = scrubCtx
+        ) {
+            onUpdateClip(clip.copy(mathObject = obj.copy(fillAlpha = it)), false)
+        }
+
+        if (obj.vectorAClipId.isBlank()) {
+            InspectorParamRow(
+                id = "arc.angleA",
+                label = "Angle A",
+                value = obj.angleADeg,
+                range = -360f..360f,
+                step = 1f,
+                defaultValue = 0f,
+                format = { "${it.roundToInt()}°" },
+                scrubCtx = scrubCtx
+            ) {
+                onUpdateClip(clip.copy(mathObject = obj.copy(angleADeg = it)), false)
+            }
+        }
+        if (obj.vectorBClipId.isBlank()) {
+            InspectorParamRow(
+                id = "arc.angleB",
+                label = "Angle B",
+                value = obj.angleBDeg,
+                range = -360f..360f,
+                step = 1f,
+                defaultValue = 45f,
+                format = { "${it.roundToInt()}°" },
+                scrubCtx = scrubCtx
+            ) {
+                onUpdateClip(clip.copy(mathObject = obj.copy(angleBDeg = it)), false)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NumberLineInspector(
+    clip: MathClip,
+    nl: MathObject.NumberLine,
+    scrubCtx: InspectorScrubContext,
+    onUpdateClip: (MathClip, Boolean) -> Unit,
+    onOpenComposer: (MathComposerRequest) -> Unit
+) {
+    fun updateNL(next: MathObject.NumberLine, recordUndo: Boolean) {
+        onUpdateClip(clip.copy(mathObject = next), recordUndo)
+    }
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        Text("Number Line Presets", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            QuickChip(
+                text = "Standard (-5..5)",
+                selected = abs(nl.minVal + 5f) < 0.05f && abs(nl.maxVal - 5f) < 0.05f && nl.unitFormat == NumberLineUnitFormat.INTEGER
+            ) {
+                updateNL(
+                    nl.copy(
+                        minVal = -5f,
+                        maxVal = 5f,
+                        tickStep = 1f,
+                        unitFormat = NumberLineUnitFormat.INTEGER
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "Trig (-2π..2π)",
+                selected = nl.unitFormat == NumberLineUnitFormat.PI_MULTIPLES
+            ) {
+                updateNL(
+                    nl.copy(
+                        minVal = -6.2832f,
+                        maxVal = 6.2832f,
+                        tickStep = 1.5708f,
+                        minorSubdivisions = 2,
+                        unitFormat = NumberLineUnitFormat.PI_MULTIPLES
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "Unit (0..1)",
+                selected = abs(nl.minVal) < 0.01f && abs(nl.maxVal - 1f) < 0.01f
+            ) {
+                updateNL(
+                    nl.copy(
+                        minVal = 0f,
+                        maxVal = 1f,
+                        tickStep = 0.2f,
+                        minorSubdivisions = 2,
+                        unitFormat = NumberLineUnitFormat.DECIMAL
+                    ),
+                    true
+                )
+            }
+            QuickChip(text = "Inequality") {
+                updateNL(
+                    nl.copy(
+                        minVal = -5f,
+                        maxVal = 5f,
+                        tickStep = 1f,
+                        unitFormat = NumberLineUnitFormat.INTEGER,
+                        intervals = nl.intervals + NumberLineInterval(
+                            startExpr = "-2",
+                            endExpr = "3",
+                            includeStart = true,
+                            includeEnd = false,
+                            colorHex = MathPalette.GREEN_HEX,
+                            label = "[-2, 3)"
+                        ),
+                        pointers = nl.pointers.ifEmpty {
+                            listOf(
+                                NumberLinePointer(
+                                    valueExpr = "0",
+                                    colorHex = MathPalette.YELLOW_HEX
+                                )
+                            )
+                        }
+                    ),
+                    true
+                )
+            }
+        }
+
+        InspectorParamRow(
+            id = "nl.min",
+            label = "Min",
+            value = nl.minVal,
+            range = -50f..50f,
+            step = 1f,
+            defaultValue = -5f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateNL(nl.copy(minVal = v.coerceAtMost(nl.maxVal - 0.1f)), false)
+        }
+        InspectorParamRow(
+            id = "nl.max",
+            label = "Max",
+            value = nl.maxVal,
+            range = -50f..50f,
+            step = 1f,
+            defaultValue = 5f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateNL(nl.copy(maxVal = v.coerceAtLeast(nl.minVal + 0.1f)), false)
+        }
+        InspectorParamRow(
+            id = "nl.step",
+            label = "Tick Step",
+            value = nl.tickStep,
+            range = 0.1f..10f,
+            step = 0.1f,
+            defaultValue = 1f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateNL(nl.copy(tickStep = v.coerceAtLeast(0.1f)), false)
+        }
+
+        Text("Label Format", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        StudioSegmentedToggle(
+            options = listOf(
+                NumberLineUnitFormat.INTEGER to "123",
+                NumberLineUnitFormat.DECIMAL to "0.5",
+                NumberLineUnitFormat.PI_MULTIPLES to "π"
+            ),
+            selected = nl.unitFormat,
+            onSelect = { fmt -> updateNL(nl.copy(unitFormat = fmt), true) },
+            height = 28.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+
+    CollapsibleSection(
+        title = "Moving Pointers (${nl.pointers.size})",
+        initiallyExpanded = true
+    ) {
+        nl.pointers.forEach { ptr ->
+            StudioCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = StudioSurface,
+                contentPadding = PaddingValues(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            onOpenComposer(
+                                MathComposerRequest(
+                                    title = "Edit Pointer Value",
+                                    initialValue = ptr.valueExpr,
+                                    mode = MathInputMode.FORMULA,
+                                    onConfirm = { newExpr ->
+                                        updateNL(
+                                            nl.copy(
+                                                pointers = nl.pointers.map {
+                                                    if (it.id == ptr.id) it.copy(valueExpr = newExpr) else it
+                                                }
+                                            ),
+                                            true
+                                        )
+                                    }
+                                )
+                            )
+                        },
+                        border = BorderStroke(0.5.dp, SubtleDivider),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Value: ${ptr.valueExpr.ifBlank { "0" }}",
+                            color = TextPrimary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            updateNL(nl.copy(pointers = nl.pointers.filterNot { it.id == ptr.id }), true)
+                        }
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Pointer", tint = StudioTheme.AccentRed)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = ptr.label,
+                    onValueChange = { txt ->
+                        updateNL(
+                            nl.copy(
+                                pointers = nl.pointers.map {
+                                    if (it.id == ptr.id) it.copy(label = txt) else it
+                                }
+                            ),
+                            false
+                        )
+                    },
+                    label = { Text("Label (e.g. x, a)", fontSize = 11.sp) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AccentPrimary,
+                        unfocusedBorderColor = SubtleDivider,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedLabelColor = AccentPrimary,
+                        unfocusedLabelColor = TextSecondary,
+                        cursorColor = AccentPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                StudioSegmentedToggle(
+                    options = listOf(true to "Above", false to "Below"),
+                    selected = ptr.showAbove,
+                    onSelect = { above ->
+                        updateNL(
+                            nl.copy(
+                                pointers = nl.pointers.map {
+                                    if (it.id == ptr.id) it.copy(showAbove = above) else it
+                                }
+                            ),
+                            true
+                        )
+                    },
+                    height = 28.dp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                TogglePill("Show Value Badge", ptr.showValueBadge) { checked ->
+                    updateNL(
+                        nl.copy(
+                            pointers = nl.pointers.map {
+                                if (it.id == ptr.id) it.copy(showValueBadge = checked) else it
+                            }
+                        ),
+                        true
+                    )
+                }
+
+                MathPaletteColorRow(
+                    selectedColor = ptr.colorHex,
+                    onSelectColor = { hex ->
+                        updateNL(
+                            nl.copy(
+                                pointers = nl.pointers.map {
+                                    if (it.id == ptr.id) it.copy(colorHex = hex) else it
+                                }
+                            ),
+                            true
+                        )
+                    }
+                )
+            }
+        }
+
+        OutlinedButton(
+            onClick = {
+                updateNL(nl.copy(pointers = nl.pointers + NumberLinePointer()), true)
+            },
+            border = BorderStroke(0.5.dp, SubtleDivider),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("+ Add Pointer", color = AccentPrimary, fontSize = 12.sp)
+        }
+    }
+
+    CollapsibleSection(
+        title = "Highlighted Intervals (${nl.intervals.size})",
+        initiallyExpanded = false
+    ) {
+        nl.intervals.forEach { iv ->
+            StudioCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = StudioSurface,
+                contentPadding = PaddingValues(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(0.5.dp, SubtleDivider),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        onClick = {
+                            onOpenComposer(
+                                MathComposerRequest(
+                                    title = "Edit Interval Start",
+                                    initialValue = iv.startExpr,
+                                    mode = MathInputMode.FORMULA,
+                                    onConfirm = { newExpr ->
+                                        updateNL(
+                                            nl.copy(
+                                                intervals = nl.intervals.map {
+                                                    if (it.id == iv.id) it.copy(startExpr = newExpr) else it
+                                                }
+                                            ),
+                                            true
+                                        )
+                                    }
+                                )
+                            )
+                        }
+                    ) {
+                        Text("Start: ${iv.startExpr}", color = TextPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(0.5.dp, SubtleDivider),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        onClick = {
+                            onOpenComposer(
+                                MathComposerRequest(
+                                    title = "Edit Interval End",
+                                    initialValue = iv.endExpr,
+                                    mode = MathInputMode.FORMULA,
+                                    onConfirm = { newExpr ->
+                                        updateNL(
+                                            nl.copy(
+                                                intervals = nl.intervals.map {
+                                                    if (it.id == iv.id) it.copy(endExpr = newExpr) else it
+                                                }
+                                            ),
+                                            true
+                                        )
+                                    }
+                                )
+                            )
+                        }
+                    ) {
+                        Text("End: ${iv.endExpr}", color = TextPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(
+                        onClick = {
+                            updateNL(nl.copy(intervals = nl.intervals.filterNot { it.id == iv.id }), true)
+                        }
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Interval", tint = StudioTheme.AccentRed)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Start", color = TextSecondary, fontSize = 10.sp)
+                        StudioSegmentedToggle(
+                            options = listOf(true to "● Closed", false to "○ Open"),
+                            selected = iv.includeStart,
+                            onSelect = { inc ->
+                                updateNL(
+                                    nl.copy(
+                                        intervals = nl.intervals.map {
+                                            if (it.id == iv.id) it.copy(includeStart = inc) else it
+                                        }
+                                    ),
+                                    true
+                                )
+                            },
+                            height = 26.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("End", color = TextSecondary, fontSize = 10.sp)
+                        StudioSegmentedToggle(
+                            options = listOf(true to "● Closed", false to "○ Open"),
+                            selected = iv.includeEnd,
+                            onSelect = { inc ->
+                                updateNL(
+                                    nl.copy(
+                                        intervals = nl.intervals.map {
+                                            if (it.id == iv.id) it.copy(includeEnd = inc) else it
+                                        }
+                                    ),
+                                    true
+                                )
+                            },
+                            height = 26.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = iv.label,
+                    onValueChange = { txt ->
+                        updateNL(
+                            nl.copy(
+                                intervals = nl.intervals.map {
+                                    if (it.id == iv.id) it.copy(label = txt) else it
+                                }
+                            ),
+                            false
+                        )
+                    },
+                    label = { Text("Interval Label (e.g. [-2, 2))", fontSize = 11.sp) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AccentPrimary,
+                        unfocusedBorderColor = SubtleDivider,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedLabelColor = AccentPrimary,
+                        unfocusedLabelColor = TextSecondary,
+                        cursorColor = AccentPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                MathPaletteColorRow(
+                    selectedColor = iv.colorHex,
+                    onSelectColor = { hex ->
+                        updateNL(
+                            nl.copy(
+                                intervals = nl.intervals.map {
+                                    if (it.id == iv.id) it.copy(colorHex = hex) else it
+                                }
+                            ),
+                            true
+                        )
+                    }
+                )
+            }
+        }
+
+        OutlinedButton(
+            onClick = {
+                updateNL(nl.copy(intervals = nl.intervals + NumberLineInterval()), true)
+            },
+            border = BorderStroke(0.5.dp, SubtleDivider),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("+ Add Interval", color = AccentPrimary, fontSize = 12.sp)
+        }
+    }
+
+    CollapsibleSection(
+        title = "Line Appearance",
+        initiallyExpanded = false
+    ) {
+        InspectorParamRow(
+            id = "nl.len",
+            label = "Visual Length",
+            value = nl.visualLength,
+            range = 2f..18f,
+            step = 0.5f,
+            defaultValue = 9f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateNL(nl.copy(visualLength = v.coerceIn(2f, 18f)), false)
+        }
+        InspectorParamRow(
+            id = "nl.minor",
+            label = "Minor Ticks",
+            value = nl.minorSubdivisions.toFloat(),
+            range = 1f..5f,
+            step = 1f,
+            defaultValue = 2f,
+            format = { "${it.roundToInt()}" },
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateNL(nl.copy(minorSubdivisions = v.roundToInt().coerceIn(1, 5)), false)
+        }
+        TogglePill("End Arrows", nl.showArrows) {
+            updateNL(nl.copy(showArrows = it), true)
+        }
+        TogglePill("Show Numbers", nl.showLabels) {
+            updateNL(nl.copy(showLabels = it), true)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MathMatrixTableInspector(
+    clip: MathClip,
+    mat: MathObject.MathMatrixTable,
+    parameters: List<MathParameter>,
+    scrubCtx: InspectorScrubContext,
+    onUpdateClip: (MathClip, Boolean) -> Unit
+) {
+    var showCellEditor by remember { mutableStateOf(false) }
+
+    fun updateMat(next: MathObject.MathMatrixTable, recordUndo: Boolean) {
+        onUpdateClip(clip.copy(mathObject = next), recordUndo)
+    }
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        Text("Matrix / Table Presets", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            QuickChip(
+                text = "2×2 Identity",
+                selected = mat.rows == 2 && mat.cols == 2 && mat.cells == listOf("1", "0", "0", "1")
+            ) {
+                updateMat(
+                    mat.copy(
+                        rows = 2,
+                        cols = 2,
+                        cells = listOf("1", "0", "0", "1"),
+                        bracketStyle = MatrixBracketStyle.SQUARE,
+                        highlightedRows = emptyList(),
+                        highlightedCols = emptyList(),
+                        showHeaderRow = false,
+                        colorBasisColumns = false
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "2×2 Rotation",
+                selected = mat.rows == 2 && mat.cols == 2 && mat.cells.firstOrNull() == "=cos(t)"
+            ) {
+                updateMat(
+                    mat.copy(
+                        rows = 2,
+                        cols = 2,
+                        cells = listOf("=cos(t)", "=-sin(t)", "=sin(t)", "=cos(t)"),
+                        bracketStyle = MatrixBracketStyle.SQUARE,
+                        highlightedRows = emptyList(),
+                        highlightedCols = emptyList(),
+                        showHeaderRow = false,
+                        colorBasisColumns = true
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "3×3 Matrix",
+                selected = mat.rows == 3 && mat.cols == 3
+            ) {
+                updateMat(
+                    mat.copy(
+                        rows = 3,
+                        cols = 3,
+                        cells = listOf("1", "0", "0", "0", "1", "0", "0", "0", "1"),
+                        bracketStyle = MatrixBracketStyle.SQUARE,
+                        highlightedRows = emptyList(),
+                        highlightedCols = emptyList(),
+                        showHeaderRow = false
+                    ),
+                    true
+                )
+            }
+            QuickChip(
+                text = "Data Table",
+                selected = mat.bracketStyle == MatrixBracketStyle.TABLE && mat.showHeaderRow
+            ) {
+                updateMat(
+                    mat.copy(
+                        rows = 4,
+                        cols = 2,
+                        cells = listOf("x", "x²", "1", "1", "2", "4", "3", "9"),
+                        bracketStyle = MatrixBracketStyle.TABLE,
+                        highlightedRows = emptyList(),
+                        highlightedCols = emptyList(),
+                        showHeaderRow = true,
+                        colorBasisColumns = false
+                    ),
+                    true
+                )
+            }
+        }
+
+        val hlSummary = buildList {
+            if (mat.highlightedRows.isNotEmpty()) {
+                add("${mat.highlightedRows.size} row${if (mat.highlightedRows.size > 1) "s" else ""}")
+            }
+            if (mat.highlightedCols.isNotEmpty()) {
+                add("${mat.highlightedCols.size} col${if (mat.highlightedCols.size > 1) "s" else ""}")
+            }
+        }.joinToString(", ")
+
+        val summaryText = if (hlSummary.isNotEmpty()) {
+            "${mat.rows}×${mat.cols} • $hlSummary highlighted"
+        } else {
+            "${mat.rows}×${mat.cols} • Tap to edit cells"
+        }
+
+        StudioCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showCellEditor = true },
+            containerColor = CardSurface,
+            contentPadding = PaddingValues(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Edit Cells & Highlights", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(summaryText, color = TextSecondary, fontSize = 11.sp)
+                }
+                Icon(Icons.Rounded.Edit, contentDescription = "Open Matrix Editor", tint = AccentPrimary, modifier = Modifier.size(16.dp))
+            }
+        }
+
+        Text("Bracket / Table Style", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        StudioSegmentedToggle(
+            options = listOf(
+                MatrixBracketStyle.SQUARE to "[ ]",
+                MatrixBracketStyle.ROUND to "( )",
+                MatrixBracketStyle.DETERMINANT to "| |",
+                MatrixBracketStyle.TABLE to "Table"
+            ),
+            selected = mat.bracketStyle,
+            onSelect = { style -> updateMat(mat.copy(bracketStyle = style), true) },
+            height = 28.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        InspectorParamRow(
+            id = "mat.rows",
+            label = "Rows",
+            value = mat.rows.toFloat(),
+            range = 1f..6f,
+            step = 1f,
+            defaultValue = 2f,
+            format = { "${it.roundToInt()}" },
+            scrubCtx = scrubCtx
+        ) { newR ->
+            val r = newR.roundToInt().coerceIn(1, 6)
+            updateMat(
+                mat.copy(
+                    rows = r,
+                    cells = MatrixMath.resizeCells(mat.cells, mat.rows, mat.cols, r, mat.cols),
+                    highlightedRows = mat.highlightedRows.filter { it < r }
+                ),
+                false
+            )
+        }
+
+        InspectorParamRow(
+            id = "mat.cols",
+            label = "Columns",
+            value = mat.cols.toFloat(),
+            range = 1f..6f,
+            step = 1f,
+            defaultValue = 2f,
+            format = { "${it.roundToInt()}" },
+            scrubCtx = scrubCtx
+        ) { newC ->
+            val c = newC.roundToInt().coerceIn(1, 6)
+            updateMat(
+                mat.copy(
+                    cols = c,
+                    cells = MatrixMath.resizeCells(mat.cells, mat.rows, mat.cols, mat.rows, c),
+                    highlightedCols = mat.highlightedCols.filter { it < c }
+                ),
+                false
+            )
+        }
+
+        Text("Reveal Order", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            MatrixRevealMode.entries.forEach { mode ->
+                QuickChip(
+                    text = mode.label,
+                    selected = mat.revealMode == mode
+                ) {
+                    updateMat(mat.copy(revealMode = mode), true)
+                }
+            }
+        }
+    }
+
+    CollapsibleSection(
+        title = "Appearance & Colors",
+        initiallyExpanded = false
+    ) {
+        InspectorParamRow(
+            id = "mat.font",
+            label = "Font Size",
+            value = mat.fontSizeSp,
+            range = 18f..80f,
+            step = 2f,
+            defaultValue = 40f,
+            format = { "${it.roundToInt()} sp" },
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateMat(mat.copy(fontSizeSp = v.coerceIn(18f, 80f)), false)
+        }
+        InspectorParamRow(
+            id = "mat.cellW",
+            label = "Cell Width",
+            value = mat.cellWidth,
+            range = 0.6f..3.0f,
+            step = 0.05f,
+            defaultValue = 1.25f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateMat(mat.copy(cellWidth = v.coerceIn(0.6f, 3.0f)), false)
+        }
+        InspectorParamRow(
+            id = "mat.cellH",
+            label = "Cell Height",
+            value = mat.cellHeight,
+            range = 0.45f..2.0f,
+            step = 0.05f,
+            defaultValue = 0.85f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateMat(mat.copy(cellHeight = v.coerceIn(0.45f, 2.0f)), false)
+        }
+        InspectorParamRow(
+            id = "mat.hlAlpha",
+            label = "Highlight Opacity",
+            value = mat.highlightAlpha,
+            range = 0.05f..0.80f,
+            step = 0.05f,
+            defaultValue = 0.28f,
+            format = { "${(it * 100f).roundToInt()}%" },
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateMat(mat.copy(highlightAlpha = v.coerceIn(0.05f, 0.80f)), false)
+        }
+
+        Text("Highlight Color", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        MathPaletteColorRow(
+            selectedColor = mat.highlightColorHex,
+            onSelectColor = { hex -> updateMat(mat.copy(highlightColorHex = hex), true) }
+        )
+
+        if (mat.bracketStyle == MatrixBracketStyle.TABLE) {
+            TogglePill("Header Row", mat.showHeaderRow) {
+                updateMat(mat.copy(showHeaderRow = it), true)
+            }
+        } else {
+            TogglePill("Color Basis Columns", mat.colorBasisColumns) {
+                updateMat(mat.copy(colorBasisColumns = it), true)
+            }
+        }
+    }
+
+    if (showCellEditor) {
+        MatrixEditorDialog(
+            matrix = mat,
+            parameters = parameters,
+            onDismiss = { showCellEditor = false },
+            onApply = { updated ->
+                updateMat(updated, true)
+                showCellEditor = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun FreehandDrawingInspector(
+    clip: MathClip,
+    drawing: MathObject.FreehandDrawing,
+    isDrawMode: Boolean,
+    activeBrushStyle: InkBrushStyle,
+    activeInkColorHex: Long,
+    activeInkWidthScale: Float,
+    scrubCtx: InspectorScrubContext,
+    onEnterDrawMode: () -> Unit,
+    onExitDrawMode: () -> Unit,
+    onSetBrushStyle: (InkBrushStyle) -> Unit,
+    onSetInkColorHex: (Long) -> Unit,
+    onSetInkWidthScale: (Float) -> Unit,
+    onUndoLastStroke: () -> Unit,
+    onClearAllStrokes: () -> Unit,
+    onUpdate: (MathObject.FreehandDrawing, Boolean) -> Unit
+) {
+    Button(
+        onClick = { if (isDrawMode) onExitDrawMode() else onEnterDrawMode() },
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (isDrawMode) MathPalette.Green else AccentPrimary,
+            contentColor = AccentPrimaryOnDark
+        )
+    ) {
+        Icon(
+            imageVector = if (isDrawMode) Icons.Rounded.Check else Icons.Rounded.Brush,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = if (isDrawMode) "✓ Finish Sketching" else "Sketch on Canvas",
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp
+        )
+    }
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        Text("Brush Style", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        StudioSegmentedToggle(
+            options = listOf(
+                InkBrushStyle.SMOOTH_INK to "Ink",
+                InkBrushStyle.CHALK to "Chalk",
+                InkBrushStyle.HIGHLIGHTER to "Marker"
+            ),
+            selected = activeBrushStyle,
+            onSelect = onSetBrushStyle,
+            height = 28.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Text("Next Stroke Color", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        MathPaletteColorRow(
+            selectedColor = activeInkColorHex,
+            onSelectColor = onSetInkColorHex
+        )
+
+        InspectorParamRow(
+            id = "freehand.brushSize",
+            label = "Brush Size",
+            value = activeInkWidthScale,
+            range = 0.4f..4.0f,
+            step = 0.1f,
+            defaultValue = 1.0f,
+            format = { "${formatDecimal(it)}x" },
+            scrubCtx = scrubCtx
+        ) { next ->
+            onSetInkWidthScale(next.coerceIn(0.4f, 4.0f))
+        }
+    }
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        TogglePill(
+            label = "Replay Stroke-by-Stroke",
+            checked = drawing.sequentialReplay,
+            onCheckedChange = { onUpdate(drawing.copy(sequentialReplay = it), true) }
+        )
+        Text(
+            text = "Set Entry Animation to Hand-Draw to watch your sketch draw itself.",
+            color = TextSecondary,
+            fontSize = 11.sp
+        )
+    }
+
+    CollapsibleSection(
+        title = "Manage Strokes",
+        subtitle = "${drawing.strokes.size}",
+        initiallyExpanded = false
+    ) {
+        Text(
+            text = "${drawing.strokes.size} stroke${if (drawing.strokes.size == 1) "" else "s"}",
+            color = TextSecondary,
+            fontSize = 11.sp
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onUndoLastStroke,
+                enabled = drawing.strokes.isNotEmpty(),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(0.5.dp, SubtleDivider),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Text("Undo Last", fontSize = 11.sp, color = TextPrimary, maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = onClearAllStrokes,
+                enabled = drawing.strokes.isNotEmpty(),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(0.5.dp, SubtleDivider),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Text("Clear All", fontSize = 11.sp, color = StudioTheme.AccentRed, maxLines = 1)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Solid3DInspector(
+    clip: MathClip,
+    solid: MathObject.Solid3D,
+    scrubCtx: InspectorScrubContext,
+    onUpdateClip: (MathClip, Boolean) -> Unit
+) {
+    fun updateSolid(next: MathObject.Solid3D, recordUndo: Boolean) {
+        onUpdateClip(clip.copy(mathObject = next), recordUndo)
+    }
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        Text("3D Shape", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Solid3DType.entries.forEach { type ->
+                QuickChip(
+                    text = type.label,
+                    selected = solid.solidType == type,
+                    onClick = {
+                        when (type) {
+                            Solid3DType.DIAMOND -> onUpdateClip(
+                                clip.copy(
+                                    name = "3D Diamond",
+                                    color = MathPalette.BLUE_INT,
+                                    mathObject = solid.copy(
+                                        solidType = type,
+                                        segments = 8,
+                                        fillAlpha = 0.65f,
+                                        secondaryParam = 0.45f
+                                    )
+                                ),
+                                true
+                            )
+                            Solid3DType.PYRAMID -> onUpdateClip(
+                                clip.copy(name = "3D Pyramid", mathObject = solid.copy(solidType = type, segments = 4)),
+                                true
+                            )
+                            Solid3DType.PRISM -> onUpdateClip(
+                                clip.copy(name = "3D Prism", mathObject = solid.copy(solidType = type, segments = 6)),
+                                true
+                            )
+                            Solid3DType.SPHERE -> onUpdateClip(
+                                clip.copy(name = "3D Sphere", mathObject = solid.copy(solidType = type, segments = 18)),
+                                true
+                            )
+                            Solid3DType.TORUS -> onUpdateClip(
+                                clip.copy(
+                                    name = "3D Torus",
+                                    mathObject = solid.copy(solidType = type, segments = 18, secondaryParam = 0.38f)
+                                ),
+                                true
+                            )
+                            Solid3DType.CUBE -> onUpdateClip(
+                                clip.copy(
+                                    name = "3D Cube",
+                                    mathObject = solid.copy(
+                                        solidType = type,
+                                        secondaryParam = 0.5f,
+                                        height = solid.radius * 2f
+                                    )
+                                ),
+                                true
+                            )
+                            Solid3DType.CONE -> onUpdateClip(
+                                clip.copy(name = "3D Cone", mathObject = solid.copy(solidType = type, segments = 20)),
+                                true
+                            )
+                            Solid3DType.CYLINDER -> onUpdateClip(
+                                clip.copy(name = "3D Cylinder", mathObject = solid.copy(solidType = type, segments = 20)),
+                                true
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        InspectorParamRow(
+            id = "solid3d.radius",
+            label = "Size / Radius",
+            value = solid.radius,
+            range = 0.2f..6.0f,
+            step = 0.05f,
+            defaultValue = 1.35f,
+            format = ::formatDecimal,
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateSolid(solid.copy(radius = v.coerceIn(0.2f, 6.0f)), false)
+        }
+
+        if (solid.solidType != Solid3DType.SPHERE && solid.solidType != Solid3DType.TORUS) {
+            InspectorParamRow(
+                id = "solid3d.height",
+                label = "Height",
+                value = solid.height,
+                range = 0.2f..8.0f,
+                step = 0.1f,
+                defaultValue = 2.0f,
+                format = ::formatDecimal,
+                scrubCtx = scrubCtx
+            ) { v ->
+                updateSolid(solid.copy(height = v.coerceIn(0.2f, 8.0f)), false)
+            }
+        }
+
+        if (solid.solidType == Solid3DType.TORUS || solid.solidType == Solid3DType.DIAMOND) {
+            val secLabel = if (solid.solidType == Solid3DType.TORUS) "Tube Ratio" else "Crown Ratio"
+            val secRange = if (solid.solidType == Solid3DType.TORUS) 0.12f..0.80f else 0.20f..0.50f
+            InspectorParamRow(
+                id = "solid3d.secondary",
+                label = secLabel,
+                value = solid.secondaryParam.coerceIn(secRange.start, secRange.endInclusive),
+                range = secRange,
+                step = 0.02f,
+                defaultValue = 0.45f,
+                format = ::formatDecimal,
+                scrubCtx = scrubCtx
+            ) { v ->
+                updateSolid(solid.copy(secondaryParam = v.coerceIn(secRange.start, secRange.endInclusive)), false)
+            }
+        }
+
+        if (solid.solidType != Solid3DType.CUBE) {
+            InspectorParamRow(
+                id = "solid3d.segments",
+                label = "Sides / Detail",
+                value = solid.segments.toFloat(),
+                range = 3f..32f,
+                step = 1f,
+                defaultValue = 16f,
+                format = { "${it.roundToInt()}" },
+                scrubCtx = scrubCtx
+            ) { v ->
+                updateSolid(solid.copy(segments = v.roundToInt().coerceIn(3, 32)), false)
+            }
+        }
+
+        InspectorParamRow(
+            id = "solid3d.autoSpin",
+            label = "Auto-Spin",
+            value = solid.autoSpinSpeedDeg,
+            range = -180f..180f,
+            step = 5f,
+            defaultValue = 25f,
+            format = { "${it.roundToInt()}°/s" },
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateSolid(solid.copy(autoSpinSpeedDeg = v.coerceIn(-180f, 180f)), false)
+        }
+    }
+
+    CollapsibleSection(
+        title = "3D Tilt & Rotation",
+        initiallyExpanded = false
+    ) {
+        InspectorParamRow(
+            id = "solid3d.rotX",
+            label = "Tilt X",
+            value = solid.rotXDeg,
+            range = -180f..180f,
+            step = 5f,
+            defaultValue = 0f,
+            format = { "${it.roundToInt()}°" },
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateSolid(solid.copy(rotXDeg = v), false)
+        }
+        InspectorParamRow(
+            id = "solid3d.rotY",
+            label = "Tilt Y",
+            value = solid.rotYDeg,
+            range = -180f..180f,
+            step = 5f,
+            defaultValue = 0f,
+            format = { "${it.roundToInt()}°" },
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateSolid(solid.copy(rotYDeg = v), false)
+        }
+        InspectorParamRow(
+            id = "solid3d.rotZ",
+            label = "Spin Z",
+            value = solid.rotZDeg,
+            range = -180f..180f,
+            step = 5f,
+            defaultValue = 0f,
+            format = { "${it.roundToInt()}°" },
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateSolid(solid.copy(rotZDeg = v), false)
+        }
+        OutlinedButton(
+            onClick = { updateSolid(solid.copy(rotXDeg = 0f, rotYDeg = 0f, rotZDeg = 0f), true) },
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(0.5.dp, SubtleDivider),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Reset Angles", fontSize = 11.sp, color = TextPrimary)
+        }
+    }
+
+    CollapsibleSection(
+        title = "Material & Wireframe",
+        initiallyExpanded = false
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            QuickChip(
+                text = "Solid",
+                selected = solid.fillAlpha >= 0.85f,
+                onClick = { updateSolid(solid.copy(fillAlpha = 0.92f, showWireframe = true), true) }
+            )
+            QuickChip(
+                text = "Crystal",
+                selected = solid.fillAlpha in 0.15f..0.75f,
+                onClick = { updateSolid(solid.copy(fillAlpha = 0.45f, showWireframe = true), true) }
+            )
+            QuickChip(
+                text = "Wireframe",
+                selected = solid.fillAlpha <= 0.05f,
+                onClick = { updateSolid(solid.copy(fillAlpha = 0f, showWireframe = true), true) }
+            )
+        }
+
+        InspectorParamRow(
+            id = "solid3d.fillAlpha",
+            label = "Fill Opacity",
+            value = solid.fillAlpha,
+            range = 0f..1f,
+            step = 0.05f,
+            defaultValue = 0.85f,
+            format = { "${(it * 100f).roundToInt()}%" },
+            scrubCtx = scrubCtx
+        ) { v ->
+            updateSolid(solid.copy(fillAlpha = v.coerceIn(0f, 1f)), false)
+        }
+
+        TogglePill(
+            label = "3D Shading",
+            checked = solid.enableLighting,
+            onCheckedChange = { updateSolid(solid.copy(enableLighting = it), true) }
+        )
+
+        TogglePill(
+            label = "Show Edges",
+            checked = solid.showWireframe,
+            onCheckedChange = { updateSolid(solid.copy(showWireframe = it), true) }
+        )
+
+        Text("Edge Color", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        MathPaletteColorRow(
+            selectedColor = solid.wireframeColorHex,
+            onSelectColor = { hex -> updateSolid(solid.copy(wireframeColorHex = hex), true) }
+        )
+    }
+}
+
+@Composable
+private fun MathPaletteColorRow(
+    selectedColor: Long,
+    onSelectColor: (Long) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        MathPalette.allSwatches.forEach { swatchInt ->
+            val swatchLong = swatchInt.toLong() and 0xFFFFFFFFL
+            val selected = (selectedColor and 0xFFFFFFFFL) == swatchLong
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(swatchInt))
+                    .border(
+                        width = if (selected) 2.5.dp else 1.dp,
+                        color = if (selected) Color.White else SubtleDivider,
+                        shape = CircleShape
+                    )
+                    .clickable { onSelectColor(swatchLong) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ClipPickerDropdown(
+    label: String,
+    selectedClipId: String,
+    noneLabel: String,
+    clips: List<MathClip>,
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedName = clips.find { it.id == selectedClipId }?.name ?: noneLabel
+
+    Box {
+        OutlinedButton(
+            onClick = { expanded = true },
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(0.5.dp, if (selectedClipId.isNotBlank()) AccentPrimary.copy(alpha = 0.6f) else SubtleDivider),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = CardSurface,
+                contentColor = TextPrimary
+            ),
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(label, fontSize = 10.sp, color = TextSecondary, maxLines = 1)
+                Text(
+                    text = selectedName,
+                    fontSize = 12.sp,
+                    color = if (selectedClipId.isNotBlank()) AccentPrimary else TextPrimary,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = TextSecondary)
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = PanelSurface
+        ) {
+            DropdownMenuItem(
+                text = { Text(noneLabel, color = TextSecondary, fontSize = 12.sp) },
+                onClick = {
+                    expanded = false
+                    onSelect("")
+                }
+            )
+            clips.forEach { candidate ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = candidate.name,
+                            color = if (candidate.id == selectedClipId) AccentPrimary else TextPrimary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(candidate.id)
+                    }
+                )
+            }
+        }
+    }
+}
+
 // =============================================================================
 // 2. MOVE TAB (Keyframe-aware + Helper Caption)
 // =============================================================================
 @Composable
 private fun MoveTab(
     clip: MathClip,
+    allClips: List<MathClip>,
+    parameters: List<MathParameter>,
     currentTimeSec: Float,
     is3DMode: Boolean,
+    scrubCtx: InspectorScrubContext,
     onUpdateClip: (MathClip, Boolean) -> Unit,
     onUpdateTransform: (x: Float, y: Float, scale: Float, rotationDeg: Float, recordUndo: Boolean) -> Unit,
     onAddOrUpdateKeyframe: (EasingType?) -> Unit,
     onRemoveKeyframe: () -> Unit,
     onPrevKeyframe: () -> Unit,
     onNextKeyframe: () -> Unit,
-    onBeginSliderEdit: () -> Unit
+    onToggleVisibility: () -> Unit,
+    onToggleLock: () -> Unit,
+    onSendBackward: () -> Unit,
+    onBringForward: () -> Unit,
+    onSetParent: (String) -> Unit,
+    onSetFollowPath: (String) -> Unit,
+    onOpenComposer: (MathComposerRequest) -> Unit
 ) {
     val localTime = (currentTimeSec - clip.startTimeSec).coerceIn(0f, clip.durationSec)
     val evaluated = KeyframeEvaluator.evaluateClipTransform(clip, localTime)
     val activeKf = clip.keyframes.firstOrNull { abs(it.timeOffsetSec - localTime) <= 0.06f }
     val activeEasing = normalizeMotionFeel(activeKf?.easingToNext ?: EasingType.SMOOTH)
+
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onToggleVisibility) {
+                Icon(
+                    imageVector = if (clip.isVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                    contentDescription = if (clip.isVisible) "Hide clip" else "Show clip",
+                    tint = if (clip.isVisible) TextPrimary else Color(0xFF94A3B8)
+                )
+            }
+            IconButton(onClick = onToggleLock) {
+                Icon(
+                    imageVector = if (clip.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                    contentDescription = if (clip.isLocked) "Unlock clip" else "Lock clip",
+                    tint = if (clip.isLocked) Color(0xFFF59E0B) else TextPrimary
+                )
+            }
+            IconButton(onClick = onSendBackward) {
+                Icon(
+                    imageVector = Icons.Rounded.FlipToBack,
+                    contentDescription = "Send Backward",
+                    tint = TextPrimary
+                )
+            }
+            IconButton(onClick = onBringForward) {
+                Icon(
+                    imageVector = Icons.Rounded.FlipToFront,
+                    contentDescription = "Bring Forward",
+                    tint = TextPrimary
+                )
+            }
+        }
+    }
 
     KeyframeToolbar(
         hasKeyframeAtPlayhead = activeKf != null,
@@ -2101,47 +5050,170 @@ private fun MoveTab(
         onNextKeyframe = onNextKeyframe
     )
 
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
-        LabeledSlider("Position X", evaluated.x, -7f..7f, formatDecimal(evaluated.x), onBeginSliderEdit) {
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
+        InspectorParamRow("move.x", "Position X", evaluated.x, -7f..7f, 0.1f, 0f, ::formatDecimal, scrubCtx) {
             onUpdateTransform(it, evaluated.y, evaluated.scale, evaluated.rotationDeg, false)
         }
-        LabeledSlider("Position Y", evaluated.y, -4f..4f, formatDecimal(evaluated.y), onBeginSliderEdit) {
+        InspectorParamRow("move.y", "Position Y", evaluated.y, -4f..4f, 0.1f, 0f, ::formatDecimal, scrubCtx) {
             onUpdateTransform(evaluated.x, it, evaluated.scale, evaluated.rotationDeg, false)
         }
         if (is3DMode) {
-            LabeledSlider("Elevation Z", clip.z, -5f..5f, formatDecimal(clip.z), onBeginSliderEdit) {
+            InspectorParamRow("move.z", "Position Z", clip.z, -5f..5f, 0.1f, 0f, ::formatDecimal, scrubCtx) {
                 onUpdateClip(clip.copy(z = it), false)
             }
         }
-        LabeledSlider("Size", evaluated.scale, 0.15f..6.0f, "${formatDecimal(evaluated.scale)}×", onBeginSliderEdit) {
+        InspectorParamRow(
+            id = "move.scale",
+            label = "Scale",
+            value = evaluated.scale,
+            range = 0.15f..6.0f,
+            step = 0.05f,
+            defaultValue = 1f,
+            format = { "${formatDecimal(it)}×" },
+            scrubCtx = scrubCtx
+        ) {
             onUpdateTransform(evaluated.x, evaluated.y, it, evaluated.rotationDeg, false)
         }
-        LabeledSlider(
-            label = "Rotate",
+        InspectorParamRow(
+            id = "move.rot",
+            label = "Rotation",
             value = evaluated.rotationDeg,
             range = -180f..180f,
-            valueText = "${evaluated.rotationDeg.roundToInt()}°",
-            onStart = onBeginSliderEdit,
-            onValueChange = { deg ->
-                onUpdateTransform(evaluated.x, evaluated.y, evaluated.scale, deg, false)
-            }
-        )
-    }
+            step = 1f,
+            defaultValue = 0f,
+            format = { "${it.roundToInt()}°" },
+            scrubCtx = scrubCtx
+        ) { deg ->
+            onUpdateTransform(evaluated.x, evaluated.y, evaluated.scale, deg, false)
+        }
 
-    CollapsibleSection(title = "Advanced Options", initiallyExpanded = false) {
-        Text("Motion Feel Between Keyframes", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        // Compact 1-row quick-reset chip bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            motionFeelOptions.forEach { (type, label) ->
-                QuickChip(label, selected = activeEasing == type) {
-                    onAddOrUpdateKeyframe(type)
+            QuickChip("Center (0,0)", selected = abs(evaluated.x) < 0.01f && abs(evaluated.y) < 0.01f) {
+                onUpdateTransform(0f, 0f, evaluated.scale, evaluated.rotationDeg, true)
+            }
+            QuickChip("Scale 1x", selected = abs(evaluated.scale - 1f) < 0.01f) {
+                onUpdateTransform(evaluated.x, evaluated.y, 1f, evaluated.rotationDeg, true)
+            }
+            QuickChip("Angle 0°", selected = abs(evaluated.rotationDeg) < 0.5f) {
+                onUpdateTransform(evaluated.x, evaluated.y, evaluated.scale, 0f, true)
+            }
+            QuickChip("90°", selected = abs(evaluated.rotationDeg - 90f) < 0.5f) {
+                onUpdateTransform(evaluated.x, evaluated.y, evaluated.scale, 90f, true)
+            }
+        }
+    }
+
+    val validParents = remember(clip.id, allClips) {
+        allClips.filter { candidate ->
+            !HierarchyResolver.wouldCreateCycle(clip.id, candidate.id, allClips)
+        }
+    }
+    CollapsibleSection(
+        title = "Attach to Another Object",
+        subtitle = allClips.firstOrNull { it.id == clip.parentClipId }?.name,
+        initiallyExpanded = false
+    ) {
+        Text(
+            text = "Attached objects move and rotate automatically with their parent.",
+            fontSize = 11.sp,
+            color = TextSecondary
+        )
+        ClipPickerDropdown(
+            label = "Parent Object",
+            selectedClipId = clip.parentClipId,
+            noneLabel = "None (Free)",
+            clips = validParents,
+            onSelect = onSetParent
+        )
+    }
+
+    val validPathClips = remember(clip.id, allClips) {
+        allClips.filter { candidate ->
+            (candidate.mathObject is MathObject.ParametricCurve ||
+                candidate.mathObject is MathObject.FunctionGraph) &&
+                !HierarchyResolver.wouldCreateCycle(clip.id, candidate.id, allClips)
+        }
+    }
+    val paramNames = remember(parameters) { parameters.map { it.name }.toSet() }
+    val isProgressValid = remember(clip.pathProgressExpr, paramNames) {
+        clip.pathProgressExpr.isBlank() ||
+            MathInputValidator.validateFormula(clip.pathProgressExpr, paramNames).isValid
+    }
+    CollapsibleSection(
+        title = "Follow a Path / Curve",
+        subtitle = allClips.firstOrNull { it.id == clip.followPathClipId }?.name,
+        initiallyExpanded = false
+    ) {
+        Text(
+            text = "Objects glide automatically along the selected curve or parametric path.",
+            fontSize = 11.sp,
+            color = TextSecondary
+        )
+        ClipPickerDropdown(
+            label = "Path / Curve",
+            selectedClipId = clip.followPathClipId,
+            noneLabel = "None",
+            clips = validPathClips,
+            onSelect = onSetFollowPath
+        )
+        if (clip.followPathClipId.isNotBlank()) {
+            TogglePill("Align Rotation to Path", clip.alignToPathTangent) {
+                onUpdateClip(clip.copy(alignToPathTangent = it), true)
+            }
+            Text("Path Easing", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            StudioChipGrid(
+                options = motionFeelOptions,
+                selected = normalizeMotionFeel(clip.pathEasing),
+                onSelect = { easing -> onUpdateClip(clip.copy(pathEasing = easing), true) }
+            )
+            FormulaPreviewBox(
+                label = "Progress Formula (0..1, optional)",
+                value = clip.pathProgressExpr,
+                hintText = "Auto (0 → 1 across clip)",
+                isError = !isProgressValid,
+                onClick = {
+                    onOpenComposer(
+                        MathComposerRequest(
+                            title = "Edit Path Progress (0..1)",
+                            initialValue = clip.pathProgressExpr,
+                            mode = MathInputMode.FORMULA,
+                            onConfirm = { expr ->
+                                onUpdateClip(clip.copy(pathProgressExpr = expr), true)
+                            }
+                        )
+                    )
+                }
+            )
+            if (clip.pathProgressExpr.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    QuickChip("Use Auto Progress") {
+                        onUpdateClip(clip.copy(pathProgressExpr = ""), true)
+                    }
                 }
             }
         }
+    }
+
+    CollapsibleSection(title = "Advanced Options", initiallyExpanded = false) {
+        Text("Motion Feel Between Keyframes", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        StudioChipGrid(
+            options = motionFeelOptions,
+            selected = activeEasing,
+            onSelect = { type -> onAddOrUpdateKeyframe(type) }
+        )
 
         OutlinedButton(
             onClick = { onUpdateTransform(0f, 0f, 1f, 0f, true) },
@@ -2162,8 +5234,8 @@ private fun MoveTab(
 @Composable
 private fun MotionTab(
     clip: MathClip,
-    onUpdateClip: (MathClip, Boolean) -> Unit,
-    onBeginSliderEdit: () -> Unit
+    scrubCtx: InspectorScrubContext,
+    onUpdateClip: (MathClip, Boolean) -> Unit
 ) {
     val entryOptions = remember {
         listOf(
@@ -2182,40 +5254,37 @@ private fun MotionTab(
     }
     val currentFeel = normalizeMotionFeel(clip.easing)
 
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
         Text("Appear Effect", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        SegmentedPillRow(
+        StudioChipGrid(
             options = entryOptions,
             selected = clip.entryAnim,
             onSelect = { onUpdateClip(clip.copy(entryAnim = it), true) }
         )
 
-        LabeledSlider(
-            label = "Appear Duration",
+        InspectorParamRow(
+            id = "motion.entryDur",
+            label = "Appear Dur.",
             value = clip.entryDurationSec,
             range = 0f..3f,
-            valueText = "${formatDecimal(clip.entryDurationSec)}s",
-            onStart = onBeginSliderEdit,
-            onValueChange = { dur ->
-                onUpdateClip(clip.copy(entryDurationSec = dur.coerceAtMost(clip.durationSec)), false)
-            }
-        )
+            step = 0.1f,
+            defaultValue = 0.8f,
+            format = { "${formatDecimal(it)}s" },
+            scrubCtx = scrubCtx
+        ) { dur ->
+            onUpdateClip(clip.copy(entryDurationSec = dur.coerceAtMost(clip.durationSec)), false)
+        }
 
         Text("Motion Feel", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            motionFeelOptions.forEach { (easing, label) ->
-                QuickChip(
-                    text = label,
-                    selected = currentFeel == easing,
-                    onClick = { onUpdateClip(clip.copy(easing = easing), true) }
-                )
-            }
-        }
+        StudioChipGrid(
+            options = motionFeelOptions,
+            selected = currentFeel,
+            onSelect = { easing -> onUpdateClip(clip.copy(easing = easing), true) }
+        )
     }
 
     // Collapsed Accordion: Exit Animation
@@ -2224,21 +5293,23 @@ private fun MotionTab(
         subtitle = friendlyAnimLabel(clip.exitAnim),
         initiallyExpanded = false
     ) {
-        SegmentedPillRow(
+        StudioChipGrid(
             options = exitOptions,
             selected = clip.exitAnim,
             onSelect = { onUpdateClip(clip.copy(exitAnim = it), true) }
         )
-        LabeledSlider(
-            label = "Exit Duration",
+        InspectorParamRow(
+            id = "motion.exitDur",
+            label = "Exit Dur.",
             value = clip.exitDurationSec,
             range = 0f..2f,
-            valueText = "${formatDecimal(clip.exitDurationSec)}s",
-            onStart = onBeginSliderEdit,
-            onValueChange = { dur ->
-                onUpdateClip(clip.copy(exitDurationSec = dur.coerceAtMost(clip.durationSec)), false)
-            }
-        )
+            step = 0.1f,
+            defaultValue = 0.5f,
+            format = { "${formatDecimal(it)}s" },
+            scrubCtx = scrubCtx
+        ) { dur ->
+            onUpdateClip(clip.copy(exitDurationSec = dur.coerceAtMost(clip.durationSec)), false)
+        }
     }
 }
 
@@ -2248,17 +5319,24 @@ private fun MotionTab(
 @Composable
 private fun StyleTab(
     clip: MathClip,
-    onUpdateClip: (MathClip, Boolean) -> Unit,
-    onBeginSliderEdit: () -> Unit
+    scrubCtx: InspectorScrubContext,
+    onUpdateClip: (MathClip, Boolean) -> Unit
 ) {
     val currentStroke = when (val obj = clip.mathObject) {
         is MathObject.FunctionGraph -> obj.strokeWidthPx
         is MathObject.MathVector -> obj.strokeWidthPx
         is MathObject.GeometricShape -> obj.strokeWidthPx
+        is MathObject.SmartConnector -> obj.strokeWidthPx
+        is MathObject.ParametricCurve -> obj.strokeWidthPx
+        is MathObject.AngleArc -> obj.strokeWidthPx
         else -> clip.strokeWidthPx
     }
 
-    StudioCard(modifier = Modifier.fillMaxWidth()) {
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = StudioSurface,
+        contentPadding = PaddingValues(8.dp)
+    ) {
         Text("Color", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
 
         Row(
@@ -2287,22 +5365,27 @@ private fun StyleTab(
             }
         }
 
-        LabeledSlider(
-            label = "Line Thickness",
+        InspectorParamRow(
+            id = "style.stroke",
+            label = "Thickness",
             value = currentStroke,
             range = 1.5f..14f,
-            valueText = "${formatDecimal(currentStroke)} px",
-            onStart = onBeginSliderEdit,
-            onValueChange = { width ->
-                val updatedObj = when (val obj = clip.mathObject) {
-                    is MathObject.FunctionGraph -> obj.copy(strokeWidthPx = width)
-                    is MathObject.MathVector -> obj.copy(strokeWidthPx = width)
-                    is MathObject.GeometricShape -> obj.copy(strokeWidthPx = width)
-                    else -> obj
-                }
-                onUpdateClip(clip.copy(strokeWidthPx = width, mathObject = updatedObj), false)
+            step = 0.5f,
+            defaultValue = 4f,
+            format = { "${formatDecimal(it)} px" },
+            scrubCtx = scrubCtx
+        ) { width ->
+            val updatedObj = when (val obj = clip.mathObject) {
+                is MathObject.FunctionGraph -> obj.copy(strokeWidthPx = width)
+                is MathObject.MathVector -> obj.copy(strokeWidthPx = width)
+                is MathObject.GeometricShape -> obj.copy(strokeWidthPx = width)
+                is MathObject.SmartConnector -> obj.copy(strokeWidthPx = width)
+                is MathObject.ParametricCurve -> obj.copy(strokeWidthPx = width)
+                is MathObject.AngleArc -> obj.copy(strokeWidthPx = width)
+                else -> obj
             }
-        )
+            onUpdateClip(clip.copy(strokeWidthPx = width, mathObject = updatedObj), false)
+        }
     }
 }
 
@@ -2324,12 +5407,23 @@ fun CameraInspectorPanel(
     onPrevKeyframe: () -> Unit,
     onNextKeyframe: () -> Unit,
     onBeginSliderEdit: () -> Unit,
+    onCommitSliderEdit: () -> Unit = {},
+    hapticFeedbackEnabled: Boolean = true,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state = KeyframeEvaluator.evaluateCamera(cameraKeyframes, currentTimeSec, baseCamera)
     val activeKf = cameraKeyframes.firstOrNull { abs(it.timeSec - currentTimeSec) <= 0.06f }
     val activeEasing = normalizeMotionFeel(activeKf?.easingToNext ?: EasingType.SMOOTH)
+
+    val scrubDockState = remember { ScrubDockState() }
+    LaunchedEffect(is3DMode) { scrubDockState.clear() }
+    val scrubCtx = InspectorScrubContext(
+        dockState = scrubDockState,
+        onBeginEdit = onBeginSliderEdit,
+        onCommitEdit = onCommitSliderEdit,
+        hapticFeedbackEnabled = hapticFeedbackEnabled
+    )
 
     Column(
         modifier = modifier
@@ -2378,7 +5472,7 @@ fun CameraInspectorPanel(
                 .fillMaxWidth()
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             KeyframeToolbar(
@@ -2402,22 +5496,26 @@ fun CameraInspectorPanel(
                 onNextKeyframe = onNextKeyframe
             )
 
-            StudioCard(modifier = Modifier.fillMaxWidth()) {
-                LabeledSlider("Move Left/Right", state.centerX, -12f..12f, formatDecimal(state.centerX), onBeginSliderEdit) {
+            StudioCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = StudioSurface,
+                contentPadding = PaddingValues(8.dp)
+            ) {
+                InspectorParamRow("cam.x", "Move X", state.centerX, -12f..12f, 0.25f, 0f, ::formatDecimal, scrubCtx) {
                     onUpdateCamera(it, state.centerY, state.zoom, false)
                 }
-                LabeledSlider("Move Up/Down", state.centerY, -12f..12f, formatDecimal(state.centerY), onBeginSliderEdit) {
+                InspectorParamRow("cam.y", "Move Y", state.centerY, -12f..12f, 0.25f, 0f, ::formatDecimal, scrubCtx) {
                     onUpdateCamera(state.centerX, it, state.zoom, false)
                 }
-                LabeledSlider("Zoom", state.zoom, 0.3f..6.0f, "${formatDecimal(state.zoom)}×", onBeginSliderEdit) {
+                InspectorParamRow("cam.zoom", "Zoom", state.zoom, 0.3f..6.0f, 0.1f, 1f, { "${formatDecimal(it)}×" }, scrubCtx) {
                     onUpdateCamera(state.centerX, state.centerY, it, false)
                 }
 
                 if (is3DMode) {
-                    LabeledSlider("Tilt (Pitch)", state.pitchDeg, 0f..88f, "${state.pitchDeg.roundToInt()}°", onBeginSliderEdit) {
+                    InspectorParamRow("cam.pitch", "Tilt (Pitch)", state.pitchDeg, 0f..88f, 2f, 55f, { "${it.roundToInt()}°" }, scrubCtx) {
                         onSetCameraAngles(it, state.yawDeg, false)
                     }
-                    LabeledSlider("Orbit (Yaw)", state.yawDeg, -180f..180f, "${state.yawDeg.roundToInt()}°", onBeginSliderEdit) {
+                    InspectorParamRow("cam.yaw", "Orbit (Yaw)", state.yawDeg, -180f..180f, 5f, -45f, { "${it.roundToInt()}°" }, scrubCtx) {
                         onSetCameraAngles(state.pitchDeg, it, false)
                     }
 
@@ -2436,40 +5534,38 @@ fun CameraInspectorPanel(
 
             CollapsibleSection(title = "Advanced Options", initiallyExpanded = false) {
                 if (is3DMode) {
-                    LabeledSlider(
-                        label = "Perspective Depth",
+                    InspectorParamRow(
+                        id = "cam.persp",
+                        label = "Depth",
                         value = state.perspectiveStrength,
                         range = 5f..32f,
-                        valueText = formatDecimal(state.perspectiveStrength),
-                        onStart = onBeginSliderEdit
+                        step = 0.5f,
+                        defaultValue = 14f,
+                        format = ::formatDecimal,
+                        scrubCtx = scrubCtx
                     ) {
                         onSetPerspective(it, false)
                     }
                 }
 
                 Text("Camera Motion Feel", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    motionFeelOptions.forEach { (type, label) ->
-                        QuickChip(label, selected = activeEasing == type) {
-                            onAddOrUpdateKeyframe(
-                                currentTimeSec,
-                                state.centerX,
-                                state.centerY,
-                                state.zoom,
-                                state.pitchDeg,
-                                state.yawDeg,
-                                state.perspectiveStrength,
-                                type,
-                                true
-                            )
-                        }
+                StudioChipGrid(
+                    options = motionFeelOptions,
+                    selected = activeEasing,
+                    onSelect = { type ->
+                        onAddOrUpdateKeyframe(
+                            currentTimeSec,
+                            state.centerX,
+                            state.centerY,
+                            state.zoom,
+                            state.pitchDeg,
+                            state.yawDeg,
+                            state.perspectiveStrength,
+                            type,
+                            true
+                        )
                     }
-                }
+                )
 
                 OutlinedButton(
                     onClick = onResetView,
@@ -2485,6 +5581,15 @@ fun CameraInspectorPanel(
                 }
             }
         }
+
+        PrecisionScrubDock(
+            activeParam = scrubDockState.activeParam,
+            onBeginEdit = onBeginSliderEdit,
+            onCommitEdit = onCommitSliderEdit,
+            onDismiss = { scrubDockState.clear() },
+            scrubDockState = scrubDockState,
+            hapticFeedbackEnabled = hapticFeedbackEnabled
+        )
     }
 }
 
@@ -2500,12 +5605,31 @@ fun ParameterInspectorPanel(
     onNextKeyframe: () -> Unit,
     onDelete: () -> Unit,
     onBeginSliderEdit: () -> Unit,
+    onCommitSliderEdit: () -> Unit = {},
+    hapticFeedbackEnabled: Boolean = true,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val liveVal = ParameterEngine.evaluateParameter(param, currentTimeSec).toFloat()
     val activeKf = param.keyframes.firstOrNull { abs(it.timeSec - currentTimeSec) <= 0.06f }
     val activeEasing = normalizeMotionFeel(activeKf?.easingToNext ?: EasingType.SMOOTH)
+
+    val scrubDockState = remember { ScrubDockState() }
+    LaunchedEffect(param.id) { scrubDockState.clear() }
+    val scrubCtx = InspectorScrubContext(
+        dockState = scrubDockState,
+        onBeginEdit = onBeginSliderEdit,
+        onCommitEdit = onCommitSliderEdit,
+        hapticFeedbackEnabled = hapticFeedbackEnabled
+    )
+
+    val paramSpan = (param.maxValue - param.minValue).coerceAtLeast(0.1f)
+    val paramStep = when {
+        paramSpan <= 2f -> 0.02f
+        paramSpan <= 10f -> 0.1f
+        paramSpan <= 50f -> 0.5f
+        else -> 1f
+    }
 
     Column(
         modifier = modifier
@@ -2562,7 +5686,7 @@ fun ParameterInspectorPanel(
                 .fillMaxWidth()
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             KeyframeToolbar(
@@ -2576,13 +5700,20 @@ fun ParameterInspectorPanel(
                 onNextKeyframe = onNextKeyframe
             )
 
-            StudioCard(modifier = Modifier.fillMaxWidth()) {
-                LabeledSlider(
+            StudioCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = StudioSurface,
+                contentPadding = PaddingValues(8.dp)
+            ) {
+                InspectorParamRow(
+                    id = "param.${param.id}",
                     label = "Value (${param.name})",
                     value = liveVal,
                     range = param.minValue..param.maxValue,
-                    valueText = formatDecimal(liveVal),
-                    onStart = onBeginSliderEdit,
+                    step = paramStep,
+                    defaultValue = param.defaultValue,
+                    format = ::formatDecimal,
+                    scrubCtx = scrubCtx,
                     onValueChange = onUpdateValue
                 )
             }
@@ -2601,20 +5732,22 @@ fun ParameterInspectorPanel(
                 }
 
                 Text("Motion Feel", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    motionFeelOptions.forEach { (type, label) ->
-                        QuickChip(label, selected = activeEasing == type) {
-                            onAddOrUpdateKeyframe(type)
-                        }
-                    }
-                }
+                StudioChipGrid(
+                    options = motionFeelOptions,
+                    selected = activeEasing,
+                    onSelect = { type -> onAddOrUpdateKeyframe(type) }
+                )
             }
         }
+
+        PrecisionScrubDock(
+            activeParam = scrubDockState.activeParam,
+            onBeginEdit = onBeginSliderEdit,
+            onCommitEdit = onCommitSliderEdit,
+            onDismiss = { scrubDockState.clear() },
+            scrubDockState = scrubDockState,
+            hapticFeedbackEnabled = hapticFeedbackEnabled
+        )
     }
 }
 
@@ -2623,12 +5756,22 @@ fun AudioInspectorPanel(
     audioClip: AudioClip,
     onUpdateClip: (AudioClip, Boolean) -> Unit,
     onBeginSliderEdit: () -> Unit,
+    onCommitSliderEdit: () -> Unit = {},
+    hapticFeedbackEnabled: Boolean = true,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val audioTeal = StudioTheme.AccentTeal
+    val scrubDockState = remember { ScrubDockState() }
+    LaunchedEffect(audioClip.id) { scrubDockState.clear() }
+    val scrubCtx = InspectorScrubContext(
+        dockState = scrubDockState,
+        onBeginEdit = onBeginSliderEdit,
+        onCommitEdit = onCommitSliderEdit,
+        hapticFeedbackEnabled = hapticFeedbackEnabled
+    )
 
     Column(
         modifier = modifier
@@ -2694,20 +5837,26 @@ fun AudioInspectorPanel(
                 .fillMaxWidth()
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            StudioCard(modifier = Modifier.fillMaxWidth()) {
-                LabeledSlider(
+            StudioCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = StudioSurface,
+                contentPadding = PaddingValues(8.dp)
+            ) {
+                InspectorParamRow(
+                    id = "audio.vol",
                     label = "Volume",
                     value = audioClip.volume,
                     range = 0f..1.5f,
-                    valueText = "${(audioClip.volume * 100f).roundToInt()}%",
-                    onStart = onBeginSliderEdit,
-                    onValueChange = { nextVol ->
-                        onUpdateClip(audioClip.copy(volume = nextVol), false)
-                    }
-                )
+                    step = 0.05f,
+                    defaultValue = 1f,
+                    format = { "${(it * 100f).roundToInt()}%" },
+                    scrubCtx = scrubCtx
+                ) { nextVol ->
+                    onUpdateClip(audioClip.copy(volume = nextVol), false)
+                }
 
                 Row(
                     modifier = Modifier
@@ -2796,6 +5945,15 @@ fun AudioInspectorPanel(
                 }
             }
         }
+
+        PrecisionScrubDock(
+            activeParam = scrubDockState.activeParam,
+            onBeginEdit = onBeginSliderEdit,
+            onCommitEdit = onCommitSliderEdit,
+            onDismiss = { scrubDockState.clear() },
+            scrubDockState = scrubDockState,
+            hapticFeedbackEnabled = hapticFeedbackEnabled
+        )
     }
 }
 
@@ -2942,31 +6100,74 @@ private fun FormulaPreviewBox(
 }
 
 @Composable
+private fun InspectorParamRow(
+    id: String,
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    step: Float,
+    defaultValue: Float,
+    format: (Float) -> String,
+    scrubCtx: InspectorScrubContext,
+    onValueChange: (Float) -> Unit
+) {
+    StudioParameterRow(
+        id = id,
+        label = label,
+        value = value,
+        valueRange = range,
+        step = step,
+        defaultValue = defaultValue,
+        format = format,
+        onValueChange = onValueChange,
+        scrubDockState = scrubCtx.dockState,
+        onBeginEdit = scrubCtx.onBeginEdit,
+        onCommitEdit = scrubCtx.onCommitEdit,
+        hapticFeedbackEnabled = scrubCtx.hapticFeedbackEnabled
+    )
+}
+
+@Composable
 private fun ExpressionOrSliderField(
+    id: String,
     label: String,
     expr: String,
     range: ClosedFloatingPointRange<Float>,
+    step: Float,
+    defaultValue: Float,
     integerSlider: Boolean = false,
     isValid: Boolean = true,
+    scrubCtx: InspectorScrubContext,
     onOpenComposer: () -> Unit,
-    onBeginSliderEdit: () -> Unit,
     onExprChange: (String, Boolean) -> Unit
 ) {
     val numericVal = expr.trim().toFloatOrNull()
     if (numericVal != null) {
-        val display = if (integerSlider) "${numericVal.roundToInt()}" else formatDecimal(numericVal)
-        StudioSlider(
-            label = label,
-            value = numericVal,
-            valueRange = range,
-            valueText = "✎ $display",
-            onValueChange = { v ->
-                val formatted = if (integerSlider) "${v.roundToInt()}" else formatDecimal(v)
-                onExprChange(formatted, false)
-            },
-            onDragStart = onBeginSliderEdit,
-            onValuePillClick = onOpenComposer
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            StudioParameterRow(
+                id = id,
+                label = label,
+                value = numericVal,
+                valueRange = range,
+                step = step,
+                defaultValue = defaultValue,
+                format = { v -> if (integerSlider) "${v.roundToInt()}" else formatDecimal(v) },
+                onValueChange = { v ->
+                    val formatted = if (integerSlider) "${v.roundToInt()}" else formatDecimal(v)
+                    onExprChange(formatted, false)
+                },
+                scrubDockState = scrubCtx.dockState,
+                onBeginEdit = scrubCtx.onBeginEdit,
+                onCommitEdit = scrubCtx.onCommitEdit,
+                hapticFeedbackEnabled = scrubCtx.hapticFeedbackEnabled
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                QuickChip("Edit Formula f(x)") { onOpenComposer() }
+            }
+        }
     } else {
         FormulaPreviewBox(
             label = label,
@@ -2976,25 +6177,6 @@ private fun ExpressionOrSliderField(
             onClick = onOpenComposer
         )
     }
-}
-
-@Composable
-private fun LabeledSlider(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    valueText: String,
-    onStart: () -> Unit,
-    onValueChange: (Float) -> Unit
-) {
-    StudioSlider(
-        label = label,
-        value = value,
-        valueRange = range,
-        valueText = valueText,
-        onValueChange = onValueChange,
-        onDragStart = onStart
-    )
 }
 
 @Composable

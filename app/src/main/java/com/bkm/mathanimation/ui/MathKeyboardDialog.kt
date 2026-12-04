@@ -29,9 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.KeyboardTab
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -55,8 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
@@ -69,8 +68,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.bkm.mathanimation.engine.ExpressionCache
+import com.bkm.mathanimation.engine.ExpressionToLatex
 import com.bkm.mathanimation.engine.LatexBitmapCache
+import com.bkm.mathanimation.engine.MathInputValidator
 import com.bkm.mathanimation.engine.ParameterEngine
 import com.bkm.mathanimation.model.MathParameter
 import com.bkm.mathanimation.ui.components.StudioHairlineDivider
@@ -134,7 +134,6 @@ fun MathKeyboardDialog(
     val keyboardController = LocalSoftwareKeyboardController.current
 
     val latexCache = remember { LatexBitmapCache(maxSizeKb = 4 * 1024) }
-    val expressionValidator = remember { ExpressionCache() }
 
     DisposableEffect(latexCache) {
         onDispose { latexCache.clear() }
@@ -154,22 +153,46 @@ fun MathKeyboardDialog(
         ParameterEngine.evaluateParameters(parameters, 0f)
     }
 
-    val isFormulaValid = remember(fieldValue.text, mode, paramNames) {
-        mode != MathInputMode.FORMULA || expressionValidator.isValid(fieldValue.text, paramNames)
+    val validation = remember(fieldValue.text, mode, paramNames) {
+        if (mode == MathInputMode.FORMULA) {
+            MathInputValidator.validateFormula(fieldValue.text, paramNames)
+        } else {
+            MathInputValidator.validateLatex(fieldValue.text)
+        }
     }
 
     val previewLatex = remember(fieldValue.text, mode, paramPreviewValues) {
-        if (mode != MathInputMode.LATEX) ""
-        else ParameterEngine.substituteLatexParameters(fieldValue.text, paramPreviewValues)
+        if (fieldValue.text.isBlank()) {
+            ""
+        } else if (mode == MathInputMode.LATEX) {
+            val substituted = ParameterEngine.substituteLatexParameters(fieldValue.text, paramPreviewValues)
+            ExpressionToLatex.sanitizeLatexForLivePreview(substituted)
+        } else {
+            val converted = ExpressionToLatex.convertFormulaToLatex(fieldValue.text)
+            ExpressionToLatex.sanitizeLatexForLivePreview(converted)
+        }
     }
 
-    val previewBitmap = remember(previewLatex, mode) {
-        if (mode == MathInputMode.LATEX && previewLatex.isNotBlank()) {
-            latexCache.getOrRender(previewLatex, 56f, TextPrimary.toArgb()).asImageBitmap()
+    val currentBitmap = remember(previewLatex) {
+        if (previewLatex.isNotBlank()) {
+            latexCache.getOrRenderOrNull(previewLatex, 56f, 0xFFFFFFFF.toInt())?.asImageBitmap()
         } else {
             null
         }
     }
+
+    var lastValidBitmap by remember(mode) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(fieldValue.text, currentBitmap) {
+        if (fieldValue.text.isBlank()) {
+            lastValidBitmap = null
+        } else if (currentBitmap != null) {
+            lastValidBitmap = currentBitmap
+        }
+    }
+
+    val displayBitmap = currentBitmap ?: if (fieldValue.text.isNotBlank()) lastValidBitmap else null
+    val previewAlpha = if (currentBitmap != null) 1f else 0.45f
+    val canConfirm = fieldValue.text.isNotBlank() && (mode != MathInputMode.FORMULA || validation.isValid)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -190,75 +213,85 @@ fun MathKeyboardDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // =============================================================
-                // 1. TOP BAR (Preview + Input + Actions)
+                // 1. PROMINENT SYMBOLIC PREVIEW STAGE (LATEX & FORMULA MODES)
+                // =============================================================
+                val previewBorderColor = when {
+                    fieldValue.text.isBlank() -> SubtleDivider
+                    validation.isValid -> StudioTheme.AccentGreen.copy(alpha = 0.65f)
+                    else -> AccentGold.copy(alpha = 0.7f)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(76.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF09090D))
+                        .border(1.dp, previewBorderColor, RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (displayBitmap != null) {
+                        Image(
+                            bitmap = displayBitmap,
+                            contentDescription = "Live equation preview",
+                            contentScale = ContentScale.Fit,
+                            alpha = previewAlpha,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    } else {
+                        Text(
+                            text = if (mode == MathInputMode.LATEX) {
+                                "$title — tap keys to build equation"
+                            } else {
+                                "$title — tap keys to build formula"
+                            },
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 14.dp)
+                        )
+                    }
+
+                    // Pinned live Validity Status Pill in top-right corner
+                    val pillAccent = when {
+                        validation.isValid -> StudioTheme.AccentGreen
+                        else -> AccentGold
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFF09090D).copy(alpha = 0.88f),
+                        border = BorderStroke(0.75.dp, pillAccent.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                    ) {
+                        Text(
+                            text = if (validation.isValid) "✓ Valid" else "⚠ ${validation.message}",
+                            color = pillAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                // =============================================================
+                // 2. SLIM EDITABLE INPUT + ACTIONS ROW
                 // =============================================================
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(0.36f)
-                            .height(54.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(CanvasBackdrop)
-                            .border(
-                                0.5.dp,
-                                when {
-                                    mode == MathInputMode.FORMULA && isFormulaValid -> StudioTheme.AccentGreen.copy(alpha = 0.65f)
-                                    mode == MathInputMode.FORMULA -> AccentGold.copy(alpha = 0.65f)
-                                    else -> SubtleDivider
-                                },
-                                RoundedCornerShape(10.dp)
-                            )
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (mode == MathInputMode.LATEX) {
-                            if (previewBitmap != null) {
-                                Image(
-                                    bitmap = previewBitmap,
-                                    contentDescription = "Live equation preview",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Text(
-                                    text = title,
-                                    color = TextSecondary,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        } else {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isFormulaValid) Icons.Rounded.CheckCircle else Icons.Rounded.Info,
-                                    contentDescription = null,
-                                    tint = if (isFormulaValid) StudioTheme.AccentGreen else AccentGold,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (isFormulaValid) "✓ Valid Formula" else "Finish typing expression...",
-                                    color = if (isFormulaValid) StudioTheme.AccentGreen else AccentGold,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
                     OutlinedTextField(
                         value = fieldValue,
                         onValueChange = { next -> fieldValue = next },
@@ -266,7 +299,11 @@ fun MathKeyboardDialog(
                         singleLine = true,
                         placeholder = {
                             Text(
-                                text = if (mode == MathInputMode.LATEX) "Tap keys to build equation..." else "Tap keys to write formula...",
+                                text = if (mode == MathInputMode.LATEX) {
+                                    "Tap keys to build equation..."
+                                } else {
+                                    "Tap keys to write formula..."
+                                },
                                 color = TextSecondary,
                                 fontSize = 12.sp
                             )
@@ -279,8 +316,10 @@ fun MathKeyboardDialog(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(
                             onDone = {
-                                onConfirm(fieldValue.text)
-                                onDismiss()
+                                if (canConfirm) {
+                                    onConfirm(fieldValue.text)
+                                    onDismiss()
+                                }
                             }
                         ),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -293,8 +332,8 @@ fun MathKeyboardDialog(
                             cursorColor = AccentPrimary
                         ),
                         modifier = Modifier
-                            .weight(0.42f)
-                            .heightIn(min = 54.dp)
+                            .weight(1f)
+                            .heightIn(min = 46.dp)
                             .focusRequester(focusRequester)
                     )
 
@@ -342,13 +381,18 @@ fun MathKeyboardDialog(
 
                         Button(
                             onClick = {
-                                onConfirm(fieldValue.text)
-                                onDismiss()
+                                if (canConfirm) {
+                                    onConfirm(fieldValue.text)
+                                    onDismiss()
+                                }
                             },
+                            enabled = canConfirm,
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = AccentPrimary,
-                                contentColor = AccentPrimaryOnDark
+                                contentColor = AccentPrimaryOnDark,
+                                disabledContainerColor = CardSurfaceActive,
+                                disabledContentColor = TextSecondary
                             ),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                             modifier = Modifier.height(40.dp)
@@ -359,7 +403,7 @@ fun MathKeyboardDialog(
                 }
 
                 // =============================================================
-                // 2. KEYPAD NAVIGATION STRIP
+                // 3. KEYPAD NAVIGATION STRIP
                 // =============================================================
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -467,38 +511,38 @@ private fun BasicKeyGrid(
             listOf(
                 listOf(
                     KeySpec("7", "7"), KeySpec("8", "8"), KeySpec("9", "9"), KeySpec("÷", "\\div "),
-                    KeySpec("x", "x", accent = true), KeySpec("a/b", "\\frac{}{}", accent = true)
+                    KeySpec("x", "x", accent = true), KeySpec("y", "y", accent = true), KeySpec("a/b", "\\frac{}{}", accent = true)
                 ),
                 listOf(
                     KeySpec("4", "4"), KeySpec("5", "5"), KeySpec("6", "6"), KeySpec("×", "\\cdot "),
-                    KeySpec("y", "y", accent = true), KeySpec("x²", "^{2}", accent = true)
+                    KeySpec("t", "t", accent = true), KeySpec("u", "u", accent = true), KeySpec("x²", "^{2}", accent = true)
                 ),
                 listOf(
                     KeySpec("1", "1"), KeySpec("2", "2"), KeySpec("3", "3"), KeySpec("−", "-"),
-                    KeySpec("t", "t", accent = true), KeySpec("xⁿ", "^{}", accent = true)
+                    KeySpec("( )", "()", accent = true), KeySpec("√", "\\sqrt{}", accent = true), KeySpec("xⁿ", "^{}", accent = true)
                 ),
                 listOf(
                     KeySpec("0", "0"), KeySpec(".", "."), KeySpec("=", "="), KeySpec("+", "+"),
-                    KeySpec("( )", "()", accent = true), KeySpec("√", "\\sqrt{}", accent = true)
+                    KeySpec("π", "\\pi", accent = true), KeySpec("e", "e", accent = true), KeySpec(",", ",")
                 )
             )
         } else {
             listOf(
                 listOf(
                     KeySpec("7", "7"), KeySpec("8", "8"), KeySpec("9", "9"), KeySpec("÷", "/"),
-                    KeySpec("x", "x", accent = true), KeySpec("a/b", "()/()", accent = true)
+                    KeySpec("x", "x", accent = true), KeySpec("y", "y", accent = true), KeySpec("a/b", "()/()", accent = true)
                 ),
                 listOf(
                     KeySpec("4", "4"), KeySpec("5", "5"), KeySpec("6", "6"), KeySpec("×", "*"),
-                    KeySpec("y", "y", accent = true), KeySpec("x²", "^2", accent = true)
+                    KeySpec("t", "t", accent = true), KeySpec("u", "u", accent = true), KeySpec("x²", "^2", accent = true)
                 ),
                 listOf(
                     KeySpec("1", "1"), KeySpec("2", "2"), KeySpec("3", "3"), KeySpec("−", "-"),
-                    KeySpec("t", "t", accent = true), KeySpec("xⁿ", "^()", accent = true)
+                    KeySpec("( )", "()", accent = true), KeySpec("√", "sqrt()", accent = true), KeySpec("xⁿ", "^()", accent = true)
                 ),
                 listOf(
                     KeySpec("0", "0"), KeySpec(".", "."), KeySpec("π", "pi"), KeySpec("+", "+"),
-                    KeySpec("( )", "()", accent = true), KeySpec("√", "sqrt()", accent = true)
+                    KeySpec("e", "e", accent = true), KeySpec(",", ","), KeySpec("|x|", "abs()")
                 )
             )
         }
@@ -521,7 +565,7 @@ private fun FunctionsKeyGrid(
                 ),
                 listOf(
                     KeySpec("ln", "\\ln()"), KeySpec("log", "\\log()"), KeySpec("eˣ", "e^{}"),
-                    KeySpec("|x|", "||"), KeySpec("π", "\\pi", accent = true), KeySpec("∞", "\\infty", accent = true)
+                    KeySpec("|x|", "\\left|\\right|"), KeySpec("π", "\\pi", accent = true), KeySpec("∞", "\\infty", accent = true)
                 ),
                 listOf(
                     KeySpec("≤", "\\le "), KeySpec("≥", "\\ge "), KeySpec("≠", "\\neq "),
@@ -898,12 +942,14 @@ internal fun insertMathSnippet(current: TextFieldValue, snippet: String): TextFi
     val braceSlotIdx = snippet.indexOf("{}")
     val parenSlotIdx = snippet.indexOf("()")
     val argSlotIdx = snippet.indexOf("(,")
-    val innerOffset = when {
-        braceSlotIdx >= 0 && (parenSlotIdx < 0 || braceSlotIdx < parenSlotIdx) && (argSlotIdx < 0 || braceSlotIdx < argSlotIdx) -> braceSlotIdx + 1
-        parenSlotIdx >= 0 && (argSlotIdx < 0 || parenSlotIdx < argSlotIdx) -> parenSlotIdx + 1
-        argSlotIdx >= 0 -> argSlotIdx + 1
-        else -> snippet.length
-    }
+    val absSlotIdx = snippet.indexOf("\\left|\\right|")
+    val slotCandidates = listOfNotNull(
+        braceSlotIdx.takeIf { it >= 0 }?.let { it to (it + 1) },
+        parenSlotIdx.takeIf { it >= 0 }?.let { it to (it + 1) },
+        argSlotIdx.takeIf { it >= 0 }?.let { it to (it + 1) },
+        absSlotIdx.takeIf { it >= 0 }?.let { it to (it + "\\left|".length) }
+    )
+    val innerOffset = slotCandidates.minByOrNull { it.first }?.second ?: snippet.length
 
     val newCursor = (start + innerOffset).coerceIn(0, newText.length)
     return TextFieldValue(text = newText, selection = TextRange(newCursor))
@@ -913,13 +959,18 @@ internal fun jumpToNextSlot(current: TextFieldValue): TextFieldValue {
     val text = current.text
     val cursor = current.selection.max.coerceIn(0, text.length)
 
-    // 1. Prefer jumping inside the next empty "{}" or "()" or "(," slot at or after cursor
+    // 1. Prefer jumping inside the next empty "{}", "()", "(,", or "\left|\right|" slot at or after cursor
     val nextEmptyBrace = text.indexOf("{}", startIndex = cursor)
     val nextEmptyParen = text.indexOf("()", startIndex = cursor)
     val nextArgSlot = text.indexOf("(,", startIndex = cursor)
-    val nextEmpty = listOf(nextEmptyBrace, nextEmptyParen, nextArgSlot)
-        .filter { it >= 0 }
-        .minOrNull()
+    val nextAbsSlot = text.indexOf("\\left|\\right|", startIndex = cursor)
+    val nextEmptyTargets = listOfNotNull(
+        nextEmptyBrace.takeIf { it >= 0 }?.let { it to (it + 1) },
+        nextEmptyParen.takeIf { it >= 0 }?.let { it to (it + 1) },
+        nextArgSlot.takeIf { it >= 0 }?.let { it to (it + 1) },
+        nextAbsSlot.takeIf { it >= 0 }?.let { it to (it + "\\left|".length) }
+    )
+    val nextEmpty = nextEmptyTargets.minByOrNull { it.first }
 
     // 2. Otherwise jump past the next comma argument separator or closing '}' / ')'
     val nextCloseBrace = text.indexOf('}', startIndex = cursor)
@@ -930,7 +981,7 @@ internal fun jumpToNextSlot(current: TextFieldValue): TextFieldValue {
     val nextComma = text.indexOf(',', startIndex = cursor)
 
     val targetCursor = when {
-        nextEmpty != null && (nextComma < 0 || nextEmpty < nextComma) -> nextEmpty + 1
+        nextEmpty != null && (nextComma < 0 || nextEmpty.first < nextComma) -> nextEmpty.second
         nextComma >= 0 && (nextClose == null || nextComma < nextClose) -> {
             val afterComma = nextComma + 1
             if (afterComma < text.length && text[afterComma] == ' ') afterComma + 1 else afterComma
