@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -50,14 +51,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.bkm.mathanimation.model.MathObject
 import com.bkm.mathanimation.model.MathParameter
-import com.bkm.mathanimation.ui.theme.AccentPrimary
-import com.bkm.mathanimation.ui.theme.AccentPrimaryOnDark
-import com.bkm.mathanimation.ui.theme.CardSurface
-import com.bkm.mathanimation.ui.theme.CardSurfaceActive
-import com.bkm.mathanimation.ui.theme.PanelSurface
-import com.bkm.mathanimation.ui.theme.SubtleDivider
-import com.bkm.mathanimation.ui.theme.TextPrimary
-import com.bkm.mathanimation.ui.theme.TextSecondary
+import com.bkm.mathanimation.ui.components.StudioHairlineDivider
+import com.bkm.mathanimation.ui.theme.studioSurface
+import com.bkm.mathanimation.ui.theme.studioSurfaceHigh
+import com.bkm.mathanimation.ui.theme.studioSurfaceLow
 
 @Composable
 fun MatrixEditorDialog(
@@ -83,6 +80,7 @@ fun MatrixEditorDialog(
     val currentText = cells.getOrNull(selectedCellIdx).orEmpty()
     val selRow = (selectedCellIdx / cols) + 1
     val selCol = (selectedCellIdx % cols) + 1
+    val cs = MaterialTheme.colorScheme
 
     fun updateSelectedCell(newValue: String) {
         if (selectedCellIdx in cells.indices) {
@@ -96,17 +94,17 @@ fun MatrixEditorDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.78f)
+                .fillMaxWidth(0.94f)
                 .fillMaxHeight(0.84f),
-            shape = RoundedCornerShape(18.dp),
-            color = PanelSurface,
-            border = BorderStroke(0.5.dp, SubtleDivider),
+            shape = RoundedCornerShape(24.dp),
+            color = cs.studioSurface,
+            border = BorderStroke(0.5.dp, cs.outlineVariant),
             tonalElevation = 6.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(14.dp)
+                    .padding(16.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -116,14 +114,14 @@ fun MatrixEditorDialog(
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = "Edit Matrix / Table",
-                            color = TextPrimary,
+                            color = cs.onSurface,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Tip: Start with = for live math (e.g. =cos(t)) or use {{a:1}} for sliders.",
+                            text = "Start with = for live math (e.g. =cos(t)) or {{a:1}}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
+                            color = cs.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -140,15 +138,17 @@ fun MatrixEditorDialog(
                             )
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = AccentPrimary,
-                            contentColor = AccentPrimaryOnDark
+                            containerColor = cs.primary,
+                            contentColor = cs.onPrimary
                         ),
-                        shape = RoundedCornerShape(50)
+                        shape = CircleShape
                     ) {
                         Text("Done", fontWeight = FontWeight.SemiBold)
                     }
                 }
 
+                Spacer(Modifier.height(10.dp))
+                StudioHairlineDivider()
                 Spacer(Modifier.height(10.dp))
 
                 Box(
@@ -172,10 +172,10 @@ fun MatrixEditorDialog(
                                         highlightedCols = if (isColHl) highlightedCols - c else highlightedCols + c
                                     },
                                     label = { Text("C${c + 1}", fontSize = 11.sp) },
-                                    modifier = Modifier.width(88.dp),
+                                    modifier = Modifier.width(84.dp),
                                     colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = CardSurface,
-                                        labelColor = TextSecondary,
+                                        containerColor = cs.studioSurfaceLow,
+                                        labelColor = cs.onSurfaceVariant,
                                         selectedContainerColor = hlColor.copy(alpha = 0.28f),
                                         selectedLabelColor = hlColor
                                     )
@@ -197,8 +197,8 @@ fun MatrixEditorDialog(
                                     label = { Text("R${r + 1}", fontSize = 11.sp) },
                                     modifier = Modifier.width(52.dp),
                                     colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = CardSurface,
-                                        labelColor = TextSecondary,
+                                        containerColor = cs.studioSurfaceLow,
+                                        labelColor = cs.onSurfaceVariant,
                                         selectedContainerColor = hlColor.copy(alpha = 0.28f),
                                         selectedLabelColor = hlColor
                                     )
@@ -208,21 +208,21 @@ fun MatrixEditorDialog(
                                     val idx = r * cols + c
                                     val isSelected = idx == selectedCellIdx
                                     val isHl = isRowHl || (c in highlightedCols)
-                                    val cellBg = if (isHl) hlColor.copy(alpha = 0.22f) else CardSurface
+                                    val cellBg = if (isHl) hlColor.copy(alpha = 0.22f) else cs.studioSurfaceHigh
                                     val border = when {
-                                        isSelected -> BorderStroke(2.dp, AccentPrimary)
+                                        isSelected -> BorderStroke(2.dp, cs.primary)
                                         isHl -> BorderStroke(1.dp, hlColor.copy(alpha = 0.6f))
-                                        else -> BorderStroke(0.5.dp, SubtleDivider)
+                                        else -> BorderStroke(0.5.dp, cs.outlineVariant)
                                     }
 
                                     Surface(
                                         onClick = { selectedCellIdx = idx },
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         color = cellBg,
                                         border = border,
                                         modifier = Modifier
-                                            .width(88.dp)
-                                            .heightIn(min = 40.dp)
+                                            .width(84.dp)
+                                            .heightIn(min = 44.dp)
                                     ) {
                                         Box(
                                             contentAlignment = Alignment.Center,
@@ -230,7 +230,7 @@ fun MatrixEditorDialog(
                                         ) {
                                             Text(
                                                 text = cells.getOrNull(idx).orEmpty().ifBlank { "·" },
-                                                color = TextPrimary,
+                                                color = cs.onSurface,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -258,16 +258,16 @@ fun MatrixEditorDialog(
                                 onClick = { updateSelectedCell("=$p") },
                                 label = { Text("=$p", fontSize = 11.sp) },
                                 colors = AssistChipDefaults.assistChipColors(
-                                    containerColor = CardSurfaceActive,
-                                    labelColor = TextPrimary
+                                    containerColor = cs.studioSurfaceHigh,
+                                    labelColor = cs.onSurface
                                 )
                             )
                             AssistChip(
                                 onClick = { updateSelectedCell("$currentText{{$p:1}}") },
                                 label = { Text("{{$p:1}}", fontSize = 11.sp) },
                                 colors = AssistChipDefaults.assistChipColors(
-                                    containerColor = CardSurfaceActive,
-                                    labelColor = AccentPrimary
+                                    containerColor = cs.primaryContainer,
+                                    labelColor = cs.onPrimaryContainer
                                 )
                             )
                         }
@@ -285,28 +285,32 @@ fun MatrixEditorDialog(
                         onValueChange = { updateSelectedCell(it) },
                         label = { Text("Cell (R$selRow, C$selCol)", fontSize = 11.sp) },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AccentPrimary,
-                            unfocusedBorderColor = SubtleDivider,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            focusedLabelColor = AccentPrimary,
-                            unfocusedLabelColor = TextSecondary,
-                            cursorColor = AccentPrimary
+                            focusedBorderColor = cs.primary,
+                            unfocusedBorderColor = cs.outlineVariant,
+                            focusedContainerColor = cs.studioSurfaceLow,
+                            unfocusedContainerColor = cs.studioSurfaceLow,
+                            focusedTextColor = cs.onSurface,
+                            unfocusedTextColor = cs.onSurface,
+                            focusedLabelColor = cs.primary,
+                            unfocusedLabelColor = cs.onSurfaceVariant,
+                            cursorColor = cs.primary
                         ),
                         modifier = Modifier.weight(1f)
                     )
                     FilledTonalButton(
                         onClick = { showFormulaKeyboard = true },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = CardSurfaceActive,
-                            contentColor = AccentPrimary
+                            containerColor = cs.primaryContainer,
+                            contentColor = cs.onPrimaryContainer
                         )
                     ) {
                         Icon(Icons.Rounded.Functions, contentDescription = "Formula Keyboard")
                         Spacer(Modifier.width(4.dp))
-                        Text("fx")
+                        Text("fx", fontWeight = FontWeight.Bold)
                     }
                 }
             }

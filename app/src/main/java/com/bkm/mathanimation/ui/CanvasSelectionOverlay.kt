@@ -42,7 +42,6 @@ import com.bkm.mathanimation.ui.theme.AccentGold
 import com.bkm.mathanimation.ui.theme.AccentPrimary
 import com.bkm.mathanimation.ui.theme.MathPalette
 import com.bkm.mathanimation.ui.theme.PanelSurface
-import com.bkm.mathanimation.ui.theme.TextPrimary
 
 data class GestureHudState(
     val isActive: Boolean = false,
@@ -253,6 +252,7 @@ fun CanvasSelectionOverlay(
         }
 
         // Top-Center Live Gesture HUD Pill (temporary during touch interaction)
+        val cs = androidx.compose.material3.MaterialTheme.colorScheme
         AnimatedVisibility(
             visible = hudState.isActive && hudState.text.isNotBlank(),
             enter = fadeIn(),
@@ -263,12 +263,12 @@ fun CanvasSelectionOverlay(
         ) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = PanelSurface.copy(alpha = 0.88f),
-                border = BorderStroke(0.5.dp, AccentPrimary.copy(alpha = 0.7f))
+                color = cs.surfaceContainer.copy(alpha = 0.90f),
+                border = BorderStroke(0.5.dp, cs.primary.copy(alpha = 0.7f))
             ) {
                 Text(
                     text = hudState.text,
-                    color = TextPrimary,
+                    color = cs.onSurface,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -289,7 +289,7 @@ fun CanvasSelectionOverlay(
         ) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = PanelSurface.copy(alpha = 0.90f),
+                color = cs.surfaceContainer.copy(alpha = 0.92f),
                 border = BorderStroke(0.5.dp, AccentGold.copy(alpha = 0.8f))
             ) {
                 Text(

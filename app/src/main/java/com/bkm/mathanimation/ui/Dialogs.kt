@@ -3,6 +3,7 @@ package com.bkm.mathanimation.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -55,17 +58,11 @@ import com.bkm.mathanimation.model.MathProject
 import com.bkm.mathanimation.ui.components.StudioCard
 import com.bkm.mathanimation.ui.components.StudioHairlineDivider
 import com.bkm.mathanimation.ui.components.StudioSegmentedToggle
-import com.bkm.mathanimation.ui.theme.AccentPrimary
-import com.bkm.mathanimation.ui.theme.AccentPrimaryOnDark
-import com.bkm.mathanimation.ui.theme.CanvasBackdrop
-import com.bkm.mathanimation.ui.theme.CardSurfaceActive
 import com.bkm.mathanimation.ui.theme.MathAnimationTheme
-import com.bkm.mathanimation.ui.theme.PanelSurface
-import com.bkm.mathanimation.ui.theme.StudioSurface
 import com.bkm.mathanimation.ui.theme.StudioTheme
-import com.bkm.mathanimation.ui.theme.SubtleDivider
-import com.bkm.mathanimation.ui.theme.TextPrimary
-import com.bkm.mathanimation.ui.theme.TextSecondary
+import com.bkm.mathanimation.ui.theme.studioSurface
+import com.bkm.mathanimation.ui.theme.studioSurfaceHigh
+import com.bkm.mathanimation.ui.theme.studioSurfaceLow
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -116,8 +113,8 @@ fun ExportMp4Dialog(
             onShare = { uri -> shareVideo(context, uri) },
             onOpenGallery = { uri -> openInGallery(context, uri) },
             modifier = Modifier
-                .fillMaxWidth(0.82f)
-                .widthIn(min = 440.dp, max = 600.dp)
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 420.dp)
                 .padding(vertical = 8.dp)
         )
     }
@@ -140,24 +137,24 @@ private fun ExportMp4DialogCard(
     onOpenGallery: (Uri) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = PanelSurface,
-        border = BorderStroke(0.5.dp, SubtleDivider),
+        shape = RoundedCornerShape(24.dp),
+        color = cs.studioSurface,
+        border = BorderStroke(0.5.dp, cs.outlineVariant),
         modifier = modifier
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Header
             Surface(
-                color = StudioSurface,
+                color = cs.studioSurfaceLow,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = when (exportState) {
@@ -166,18 +163,17 @@ private fun ExportMp4DialogCard(
                             is ExportUiState.Error -> "Export Failed"
                             ExportUiState.Idle -> "Export Video (MP4)"
                         },
-                        color = TextPrimary,
-                        fontSize = 16.sp,
+                        color = cs.onSurface,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                     if (exportState is ExportUiState.Idle) {
                         Text(
                             text = "${project.title} • ${String.format(Locale.US, "%.1fs", project.durationSec)}",
-                            color = TextSecondary,
+                            color = cs.onSurfaceVariant,
                             fontSize = 12.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 12.dp)
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -189,18 +185,19 @@ private fun ExportMp4DialogCard(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (exportState) {
                     ExportUiState.Idle -> {
                         StudioCard(
                             modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(12.dp)
+                            containerColor = cs.studioSurfaceLow,
+                            contentPadding = PaddingValues(14.dp)
                         ) {
                             Text(
                                 text = "Video Quality",
-                                color = TextPrimary,
+                                color = cs.onSurface,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -210,58 +207,47 @@ private fun ExportMp4DialogCard(
                                 },
                                 selected = selectedRes,
                                 onSelect = onSelectRes,
-                                height = 34.dp,
-                                containerColor = CanvasBackdrop,
+                                height = 36.dp,
+                                containerColor = cs.studioSurfaceHigh,
                                 modifier = Modifier.fillMaxWidth()
                             )
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Smoothness (FPS)",
-                                        color = TextPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    StudioSegmentedToggle(
-                                        options = ExportFps.entries.map { it to it.label },
-                                        selected = selectedFps,
-                                        onSelect = onSelectFps,
-                                        height = 32.dp,
-                                        containerColor = CanvasBackdrop,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
+                            Spacer(Modifier.height(4.dp))
 
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Camera View",
-                                        color = TextPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    StudioSegmentedToggle(
-                                        options = listOf(
-                                            false to "2D Flat",
-                                            true to "3D View"
-                                        ),
-                                        selected = selected3D,
-                                        onSelect = onSelect3D,
-                                        height = 32.dp,
-                                        containerColor = CanvasBackdrop,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                            }
+                            Text(
+                                text = "Smoothness (FPS)",
+                                color = cs.onSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            StudioSegmentedToggle(
+                                options = ExportFps.entries.map { it to it.label },
+                                selected = selectedFps,
+                                onSelect = onSelectFps,
+                                height = 34.dp,
+                                containerColor = cs.studioSurfaceHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Spacer(Modifier.height(4.dp))
+
+                            Text(
+                                text = "Camera View",
+                                color = cs.onSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            StudioSegmentedToggle(
+                                options = listOf(
+                                    false to "2D Flat",
+                                    true to "3D View"
+                                ),
+                                selected = selected3D,
+                                onSelect = onSelect3D,
+                                height = 34.dp,
+                                containerColor = cs.studioSurfaceHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            )
 
                             Text(
                                 text = if (selected3D) {
@@ -269,25 +255,28 @@ private fun ExportMp4DialogCard(
                                 } else {
                                     "Exports as a flat 2D orthographic scene"
                                 },
-                                color = TextSecondary,
+                                color = cs.onSurfaceVariant,
                                 fontSize = 11.sp
                             )
                         }
                     }
 
                     is ExportUiState.Exporting -> {
-                        StudioCard(modifier = Modifier.fillMaxWidth()) {
+                        StudioCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            containerColor = cs.studioSurfaceLow
+                        ) {
                             LinearProgressIndicator(
                                 progress = { exportState.progress },
-                                color = AccentPrimary,
-                                trackColor = CardSurfaceActive,
+                                color = cs.primary,
+                                trackColor = cs.studioSurfaceHigh,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(8.dp)
                             )
                             Text(
                                 text = "${(exportState.progress * 100).roundToInt()}%  •  ${selectedRes.label} ${selectedFps.label}",
-                                color = TextPrimary,
+                                color = cs.onSurface,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp
                             )
@@ -295,7 +284,10 @@ private fun ExportMp4DialogCard(
                     }
 
                     is ExportUiState.Success -> {
-                        StudioCard(modifier = Modifier.fillMaxWidth()) {
+                        StudioCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            containerColor = cs.studioSurfaceLow
+                        ) {
                             Text(
                                 text = "Saved to Movies/MathMotion/",
                                 color = StudioTheme.AccentGreen,
@@ -308,20 +300,20 @@ private fun ExportMp4DialogCard(
                             ) {
                                 OutlinedButton(
                                     onClick = { onShare(exportState.uri) },
-                                    border = BorderStroke(0.5.dp, SubtleDivider),
-                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(0.5.dp, cs.outlineVariant),
+                                    shape = CircleShape,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Rounded.Share, null, tint = TextPrimary, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.Share, null, tint = cs.onSurface, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Share", color = TextPrimary, fontSize = 12.sp)
+                                    Text("Share", color = cs.onSurface, fontSize = 12.sp)
                                 }
                                 Button(
                                     onClick = { onOpenGallery(exportState.uri) },
-                                    shape = RoundedCornerShape(50),
+                                    shape = CircleShape,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = AccentPrimary,
-                                        contentColor = AccentPrimaryOnDark
+                                        containerColor = cs.primary,
+                                        contentColor = cs.onPrimary
                                     ),
                                     modifier = Modifier.weight(1f)
                                 ) {
@@ -334,8 +326,11 @@ private fun ExportMp4DialogCard(
                     }
 
                     is ExportUiState.Error -> {
-                        StudioCard(modifier = Modifier.fillMaxWidth()) {
-                            Text(exportState.message, color = StudioTheme.AccentRed, fontSize = 13.sp)
+                        StudioCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            containerColor = cs.studioSurfaceLow
+                        ) {
+                            Text(exportState.message, color = cs.error, fontSize = 13.sp)
                         }
                     }
                 }
@@ -346,22 +341,22 @@ private fun ExportMp4DialogCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when (exportState) {
                     ExportUiState.Idle -> {
                         TextButton(onClick = onDismiss) {
-                            Text("Close", color = TextSecondary)
+                            Text("Close", color = cs.onSurfaceVariant)
                         }
                         Spacer(Modifier.width(8.dp))
                         Button(
                             onClick = onStartExport,
-                            shape = RoundedCornerShape(50),
+                            shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = AccentPrimary,
-                                contentColor = AccentPrimaryOnDark
+                                containerColor = cs.primary,
+                                contentColor = cs.onPrimary
                             )
                         ) {
                             Text("Start Export", fontWeight = FontWeight.Bold)
@@ -369,16 +364,16 @@ private fun ExportMp4DialogCard(
                     }
                     is ExportUiState.Exporting -> {
                         TextButton(onClick = onCancelExport) {
-                            Text("Cancel", color = StudioTheme.AccentRed, fontWeight = FontWeight.Bold)
+                            Text("Cancel", color = cs.error, fontWeight = FontWeight.Bold)
                         }
                     }
                     else -> {
                         Button(
                             onClick = onDismiss,
-                            shape = RoundedCornerShape(50),
+                            shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = AccentPrimary,
-                                contentColor = AccentPrimaryOnDark
+                                containerColor = cs.primary,
+                                contentColor = cs.onPrimary
                             )
                         ) {
                             Text("Done", fontWeight = FontWeight.Bold)
@@ -408,33 +403,35 @@ fun AddParameterDialog(
     val defVal = defaultText.toFloatOrNull() ?: 1f
     val boundsValid = maxVal > minVal
 
+    val cs = MaterialTheme.colorScheme
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = AccentPrimary,
-        unfocusedBorderColor = SubtleDivider,
-        focusedContainerColor = CanvasBackdrop,
-        unfocusedContainerColor = CanvasBackdrop,
-        focusedTextColor = TextPrimary,
-        unfocusedTextColor = TextPrimary,
-        focusedLabelColor = AccentPrimary,
-        unfocusedLabelColor = TextSecondary,
-        cursorColor = AccentPrimary
+        focusedBorderColor = cs.primary,
+        unfocusedBorderColor = cs.outlineVariant,
+        focusedContainerColor = cs.studioSurfaceLow,
+        unfocusedContainerColor = cs.studioSurfaceLow,
+        focusedTextColor = cs.onSurface,
+        unfocusedTextColor = cs.onSurface,
+        focusedLabelColor = cs.primary,
+        unfocusedLabelColor = cs.onSurfaceVariant,
+        cursorColor = cs.primary
     )
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(18.dp),
-        containerColor = PanelSurface,
-        titleContentColor = TextPrimary,
-        textContentColor = TextSecondary,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = cs.studioSurface,
+        titleContentColor = cs.onSurface,
+        textContentColor = cs.onSurfaceVariant,
         title = { Text("New Slider (a, k, θ)", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Symbol Name (e.g. a, k — not x or t)") },
                     singleLine = true,
                     isError = !nameValid,
+                    shape = RoundedCornerShape(12.dp),
                     colors = fieldColors
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -443,6 +440,7 @@ fun AddParameterDialog(
                         onValueChange = { defaultText = it },
                         label = { Text("Start") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
                         colors = fieldColors
                     )
@@ -451,6 +449,7 @@ fun AddParameterDialog(
                         onValueChange = { minText = it },
                         label = { Text("Min") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
                         colors = fieldColors
                     )
@@ -459,6 +458,7 @@ fun AddParameterDialog(
                         onValueChange = { maxText = it },
                         label = { Text("Max") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
                         colors = fieldColors
                     )
@@ -472,10 +472,10 @@ fun AddParameterDialog(
                     onCreate(cleanName, defVal, minVal, maxVal)
                     onDismiss()
                 },
-                shape = RoundedCornerShape(50),
+                shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentPrimary,
-                    contentColor = AccentPrimaryOnDark
+                    containerColor = cs.primary,
+                    contentColor = cs.onPrimary
                 )
             ) {
                 Text("Add Slider", fontWeight = FontWeight.Bold)
@@ -483,30 +483,38 @@ fun AddParameterDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
+                Text("Cancel", color = cs.onSurfaceVariant)
             }
         }
     )
 }
 
 private fun shareVideo(context: Context, uri: Uri) {
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "video/mp4"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "video/mp4"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share Math Animation"))
+    }.onFailure {
+        Toast.makeText(context, "No app available to share video", Toast.LENGTH_SHORT).show()
     }
-    context.startActivity(Intent.createChooser(intent, "Share Math Animation"))
 }
 
 private fun openInGallery(context: Context, uri: Uri) {
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, "video/mp4")
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "video/mp4")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(intent)
+    }.onFailure {
+        Toast.makeText(context, "No video player found to open MP4", Toast.LENGTH_SHORT).show()
     }
-    context.startActivity(intent)
 }
 
-@Preview(widthDp = 580, heightDp = 300)
+@Preview(widthDp = 400, heightDp = 520)
 @Composable
 private fun ExportMp4DialogPreview() {
     MathAnimationTheme {

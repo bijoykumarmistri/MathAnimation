@@ -34,8 +34,8 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -60,6 +60,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -150,6 +151,9 @@ import com.bkm.mathanimation.ui.theme.StudioTheme
 import com.bkm.mathanimation.ui.theme.SubtleDivider
 import com.bkm.mathanimation.ui.theme.TextPrimary
 import com.bkm.mathanimation.ui.theme.TextSecondary
+import com.bkm.mathanimation.ui.theme.studioSurface
+import com.bkm.mathanimation.ui.theme.studioSurfaceHigh
+import com.bkm.mathanimation.ui.theme.studioSurfaceLow
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -270,7 +274,11 @@ fun InspectorPanel(
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSplit: (() -> Unit)? = null,
+    canSplit: Boolean = false,
+    externalExpressionValidator: ExpressionCache? = null,
+    externalLatexCache: LatexBitmapCache? = null
 ) {
     var activeTab by remember { mutableStateOf(InspectorTab.CONTENT) }
     val scrubDockState = remember { ScrubDockState() }
@@ -284,10 +292,15 @@ fun InspectorPanel(
         hapticFeedbackEnabled = hapticFeedbackEnabled
     )
 
-    val expressionValidator = remember { ExpressionCache() }
-    val latexPreviewCache = remember { LatexBitmapCache(maxSizeKb = 4 * 1024) }
-    DisposableEffect(latexPreviewCache) {
-        onDispose { latexPreviewCache.clear() }
+    val expressionValidator = remember(externalExpressionValidator) {
+        externalExpressionValidator ?: ExpressionCache()
+    }
+    val ownedLatexCache = remember(externalLatexCache) {
+        if (externalLatexCache == null) LatexBitmapCache(maxSizeKb = 4 * 1024) else null
+    }
+    val latexPreviewCache = externalLatexCache ?: ownedLatexCache!!
+    DisposableEffect(ownedLatexCache) {
+        onDispose { ownedLatexCache?.clear() }
     }
 
     val graphClips = remember(allClips) {
@@ -295,26 +308,29 @@ fun InspectorPanel(
     }
     var composerRequest by remember { mutableStateOf<MathComposerRequest?>(null) }
     var textEditorRequest by remember { mutableStateOf<PlainTextEditorRequest?>(null) }
+    val cs = MaterialTheme.colorScheme
+    val sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(PanelSurface)
+            .clip(sheetShape)
+            .background(cs.studioSurface)
     ) {
-        // Sticky Header: Tinted Icon Dot + Friendly Name + Duplicate + Delete + Close
+        // Sticky Header: Tinted Icon Dot + Friendly Name + Split + Duplicate + Delete + Done Pill
         val clipColor = Color(clip.color)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .background(StudioSurface)
-                .padding(start = 10.dp, end = 6.dp),
+                .height(46.dp)
+                .background(cs.studioSurfaceLow)
+                .padding(start = 12.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(24.dp)
                     .clip(CircleShape)
                     .background(clipColor.copy(alpha = 0.18f))
                     .border(1.dp, clipColor.copy(alpha = 0.65f), CircleShape),
@@ -330,58 +346,61 @@ fun InspectorPanel(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = friendlyObjectTypeName(clip.mathObject),
-                    color = AccentPrimary,
-                    fontSize = 9.sp,
+                    color = cs.primary,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
                 Text(
                     text = clip.name,
-                    color = TextPrimary,
-                    fontSize = 12.sp,
+                    color = cs.onSurface,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (onSplit != null) {
+                StudioIconButton(
+                    icon = Icons.Rounded.ContentCut,
+                    contentDescription = "Split at Playhead",
+                    enabled = canSplit,
+                    onClick = onSplit,
+                    size = 30.dp,
+                    iconSize = 15.dp
                 )
             }
             StudioIconButton(
                 icon = Icons.Rounded.ContentCopy,
                 contentDescription = "Duplicate Item",
                 onClick = onDuplicate,
-                size = 28.dp,
-                iconSize = 14.dp
+                size = 30.dp,
+                iconSize = 15.dp
             )
             StudioIconButton(
                 icon = Icons.Rounded.DeleteOutline,
                 contentDescription = "Delete Item",
                 onClick = onDelete,
                 tint = StudioTheme.AccentRed,
-                size = 28.dp,
-                iconSize = 15.dp
+                size = 30.dp,
+                iconSize = 16.dp
             )
-            StudioIconButton(
-                icon = Icons.Rounded.Close,
-                contentDescription = "Done Editing",
-                onClick = onClose,
-                tint = TextSecondary,
-                size = 28.dp,
-                iconSize = 15.dp
-            )
+            InspectorDonePill(onClick = onClose)
         }
 
         // Single-Row Animated Pill Segmented Tabs: Edit | Move | Motion | Style
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(StudioSurface)
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .background(cs.studioSurfaceLow)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
             StudioSegmentedToggle(
                 options = InspectorTab.entries.map { it to it.label },
                 selected = activeTab,
                 onSelect = { activeTab = it },
                 icons = { it.icon },
-                height = 30.dp,
+                height = 32.dp,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -516,10 +535,11 @@ fun CollapsibleSection(
         label = "chevronRotation"
     )
 
+    val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = CardSurface,
-        border = BorderStroke(0.5.dp, SubtleDivider),
+        shape = RoundedCornerShape(16.dp),
+        color = cs.studioSurfaceLow,
+        border = BorderStroke(0.5.dp, cs.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -532,7 +552,7 @@ fun CollapsibleSection(
             ) {
                 Text(
                     text = title,
-                    color = TextPrimary,
+                    color = cs.onSurface,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -542,7 +562,7 @@ fun CollapsibleSection(
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        color = AccentPrimary,
+                        color = cs.primary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(end = 6.dp)
@@ -551,7 +571,7 @@ fun CollapsibleSection(
                 Icon(
                     imageVector = Icons.Rounded.ExpandMore,
                     contentDescription = if (expanded) "Collapse" else "Expand",
-                    tint = TextSecondary,
+                    tint = cs.onSurfaceVariant,
                     modifier = Modifier
                         .size(18.dp)
                         .rotate(chevronRotation)
@@ -5425,44 +5445,39 @@ fun CameraInspectorPanel(
         hapticFeedbackEnabled = hapticFeedbackEnabled
     )
 
+    val cs = MaterialTheme.colorScheme
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(PanelSurface)
+            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .background(cs.studioSurface)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .background(StudioSurface)
-                .padding(start = 10.dp, end = 6.dp),
+                .height(46.dp)
+                .background(cs.studioSurfaceLow)
+                .padding(start = 12.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(24.dp)
+                    .size(26.dp)
                     .clip(CircleShape)
-                    .background(AccentPrimary.copy(alpha = 0.16f)),
+                    .background(cs.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Videocam, null, tint = AccentPrimary, modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.Videocam, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(15.dp))
             }
             Text(
                 text = if (is3DMode) "3D Camera" else "2D Camera",
-                color = TextPrimary,
-                fontSize = 12.sp,
+                color = cs.onSurface,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
             )
-            StudioIconButton(
-                icon = Icons.Rounded.Close,
-                contentDescription = "Done",
-                onClick = onClose,
-                tint = TextSecondary,
-                size = 28.dp,
-                iconSize = 15.dp
-            )
+            InspectorDonePill(onClick = onClose)
         }
 
         StudioHairlineDivider()
@@ -5631,33 +5646,35 @@ fun ParameterInspectorPanel(
         else -> 1f
     }
 
+    val cs = MaterialTheme.colorScheme
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(PanelSurface)
+            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .background(cs.studioSurface)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .background(StudioSurface)
-                .padding(start = 10.dp, end = 6.dp),
+                .height(46.dp)
+                .background(cs.studioSurfaceLow)
+                .padding(start = 12.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(24.dp)
+                    .size(26.dp)
                     .clip(CircleShape)
                     .background(AccentGold.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Tune, null, tint = AccentGold, modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.Tune, null, tint = AccentGold, modifier = Modifier.size(15.dp))
             }
             Text(
                 text = "Slider: ${param.name}",
-                color = TextPrimary,
-                fontSize = 12.sp,
+                color = cs.onSurface,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
             )
@@ -5666,17 +5683,10 @@ fun ParameterInspectorPanel(
                 contentDescription = "Delete Slider",
                 onClick = onDelete,
                 tint = StudioTheme.AccentRed,
-                size = 28.dp,
-                iconSize = 15.dp
+                size = 30.dp,
+                iconSize = 16.dp
             )
-            StudioIconButton(
-                icon = Icons.Rounded.Close,
-                contentDescription = "Done",
-                onClick = onClose,
-                tint = TextSecondary,
-                size = 28.dp,
-                iconSize = 15.dp
-            )
+            InspectorDonePill(onClick = onClose)
         }
 
         StudioHairlineDivider()
@@ -5761,7 +5771,9 @@ fun AudioInspectorPanel(
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSplit: (() -> Unit)? = null,
+    canSplit: Boolean = false
 ) {
     val audioTeal = StudioTheme.AccentTeal
     val scrubDockState = remember { ScrubDockState() }
@@ -5772,62 +5784,67 @@ fun AudioInspectorPanel(
         onCommitEdit = onCommitSliderEdit,
         hapticFeedbackEnabled = hapticFeedbackEnabled
     )
+    val cs = MaterialTheme.colorScheme
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(PanelSurface)
+            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .background(cs.studioSurface)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .background(StudioSurface)
-                .padding(start = 10.dp, end = 6.dp),
+                .height(46.dp)
+                .background(cs.studioSurfaceLow)
+                .padding(start = 12.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(24.dp)
+                    .size(26.dp)
                     .clip(CircleShape)
                     .background(audioTeal.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.GraphicEq, null, tint = audioTeal, modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.GraphicEq, null, tint = audioTeal, modifier = Modifier.size(15.dp))
             }
             Text(
                 text = audioClip.name,
-                color = TextPrimary,
-                fontSize = 12.sp,
+                color = cs.onSurface,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            if (onSplit != null) {
+                StudioIconButton(
+                    icon = Icons.Rounded.ContentCut,
+                    contentDescription = "Split Audio",
+                    enabled = canSplit,
+                    onClick = onSplit,
+                    size = 30.dp,
+                    iconSize = 15.dp
+                )
+            }
             StudioIconButton(
                 icon = Icons.Rounded.ContentCopy,
                 contentDescription = "Duplicate Audio",
                 onClick = onDuplicate,
-                size = 28.dp,
-                iconSize = 14.dp
+                size = 30.dp,
+                iconSize = 15.dp
             )
             StudioIconButton(
                 icon = Icons.Rounded.DeleteOutline,
                 contentDescription = "Delete Audio",
                 onClick = onDelete,
                 tint = StudioTheme.AccentRed,
-                size = 28.dp,
-                iconSize = 15.dp
+                size = 30.dp,
+                iconSize = 16.dp
             )
-            StudioIconButton(
-                icon = Icons.Rounded.Close,
-                contentDescription = "Done",
-                onClick = onClose,
-                tint = TextSecondary,
-                size = 28.dp,
-                iconSize = 15.dp
-            )
+            InspectorDonePill(onClick = onClose)
         }
 
         StudioHairlineDivider()
@@ -5961,6 +5978,38 @@ fun AudioInspectorPanel(
 // Reusable Compact Side-Panel Controls
 // =============================================================================
 @Composable
+private fun InspectorDonePill(onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = cs.primaryContainer,
+        border = BorderStroke(0.5.dp, cs.primary.copy(alpha = 0.45f)),
+        modifier = Modifier.height(30.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Done",
+                tint = cs.onPrimaryContainer,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = "Done",
+                color = cs.onPrimaryContainer,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 fun KeyframeToolbar(
     hasKeyframeAtPlayhead: Boolean,
     hasAnyKeyframes: Boolean,
@@ -5968,7 +6017,8 @@ fun KeyframeToolbar(
     onToggleKeyframe: () -> Unit,
     onNextKeyframe: () -> Unit
 ) {
-    val keyframeTint = if (hasKeyframeAtPlayhead) AccentGold else TextPrimary
+    val cs = MaterialTheme.colorScheme
+    val keyframeTint = if (hasKeyframeAtPlayhead) AccentGold else cs.onSurface
 
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(
@@ -5980,9 +6030,9 @@ fun KeyframeToolbar(
 
             Surface(
                 onClick = onToggleKeyframe,
-                shape = RoundedCornerShape(999.dp),
-                color = if (hasKeyframeAtPlayhead) AccentGold.copy(alpha = 0.18f) else CardSurface,
-                border = BorderStroke(0.5.dp, if (hasKeyframeAtPlayhead) AccentGold else SubtleDivider),
+                shape = CircleShape,
+                color = if (hasKeyframeAtPlayhead) AccentGold.copy(alpha = 0.18f) else cs.studioSurfaceLow,
+                border = BorderStroke(0.5.dp, if (hasKeyframeAtPlayhead) AccentGold else cs.outlineVariant),
                 modifier = Modifier.weight(1f)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -6003,7 +6053,7 @@ fun KeyframeToolbar(
         if (!hasAnyKeyframes) {
             Text(
                 text = "Tip: Tap ◆ at two different times to animate movement.",
-                color = TextSecondary,
+                color = cs.onSurfaceVariant,
                 fontSize = 10.sp
             )
         }
@@ -6185,20 +6235,21 @@ private fun QuickChip(
     selected: Boolean = false,
     onClick: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = if (selected) AccentPrimary.copy(alpha = 0.2f) else CardSurfaceActive,
-        border = BorderStroke(0.5.dp, if (selected) AccentPrimary else SubtleDivider)
+        shape = CircleShape,
+        color = if (selected) cs.primaryContainer else cs.studioSurfaceHigh,
+        border = BorderStroke(0.5.dp, if (selected) cs.primary else cs.outlineVariant)
     ) {
         Text(
             text = text,
-            color = if (selected) AccentPrimary else TextPrimary,
+            color = if (selected) cs.onPrimaryContainer else cs.onSurface,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
 }
@@ -6213,7 +6264,7 @@ private fun <T> SegmentedPillRow(
         options = options,
         selected = selected,
         onSelect = onSelect,
-        height = 28.dp,
+        height = 30.dp,
         modifier = Modifier.fillMaxWidth()
     )
 }
@@ -6224,21 +6275,22 @@ private fun TogglePill(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = TextPrimary, fontSize = 12.sp)
+        Text(label, color = cs.onSurface, fontSize = 12.sp)
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = AccentPrimaryOnDark,
-                checkedTrackColor = AccentPrimary,
-                uncheckedThumbColor = TextSecondary,
-                uncheckedTrackColor = CardSurfaceActive,
-                uncheckedBorderColor = SubtleDivider
+                checkedThumbColor = cs.onPrimary,
+                checkedTrackColor = cs.primary,
+                uncheckedThumbColor = cs.onSurfaceVariant,
+                uncheckedTrackColor = cs.studioSurfaceHigh,
+                uncheckedBorderColor = cs.outlineVariant
             )
         )
     }
@@ -6262,8 +6314,10 @@ private fun PlainTextEditorDialog(
     }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+        kotlinx.coroutines.delay(60L)
+        runCatching { focusRequester.requestFocus() }
     }
+    val cs = MaterialTheme.colorScheme
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -6274,12 +6328,12 @@ private fun PlainTextEditorDialog(
         )
     ) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = PanelSurface,
-            border = BorderStroke(0.5.dp, SubtleDivider),
+            shape = RoundedCornerShape(24.dp),
+            color = cs.studioSurface,
+            border = BorderStroke(0.5.dp, cs.outlineVariant),
             modifier = Modifier
-                .fillMaxWidth(0.76f)
-                .widthIn(min = 360.dp, max = 560.dp)
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 440.dp)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -6292,26 +6346,27 @@ private fun PlainTextEditorDialog(
                 ) {
                     Text(
                         text = title,
-                        color = TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
+                        color = cs.onSurface,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         TextButton(
                             onClick = onDismiss,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Text("Cancel", color = TextSecondary, fontSize = 12.sp)
+                            Text("Cancel", color = cs.onSurfaceVariant, fontSize = 12.sp)
                         }
                         Button(
                             onClick = {
                                 onConfirm(fieldValue.text)
                                 onDismiss()
                             },
-                            shape = RoundedCornerShape(50),
+                            shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = AccentPrimary,
-                                contentColor = AccentPrimaryOnDark
+                                containerColor = cs.primary,
+                                contentColor = cs.onPrimary
                             ),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
                         ) {

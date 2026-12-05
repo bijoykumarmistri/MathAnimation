@@ -2,22 +2,24 @@ package com.bkm.mathanimation.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -39,15 +41,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -60,10 +70,12 @@ import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.AlignHorizontalCenter
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Architecture
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Category
@@ -98,21 +110,24 @@ import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.UnfoldLess
-import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -134,6 +149,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.compositeOver
@@ -149,6 +165,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -159,6 +176,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.bkm.mathanimation.data.UpdateCheckState
 import com.bkm.mathanimation.engine.CameraState
 import com.bkm.mathanimation.engine.CanvasHitTester
@@ -181,27 +201,15 @@ import com.bkm.mathanimation.model.MathClip
 import com.bkm.mathanimation.model.MathObject
 import com.bkm.mathanimation.model.MathParameter
 import com.bkm.mathanimation.model.MathProject
-import com.bkm.mathanimation.ui.components.AppLogo
-import com.bkm.mathanimation.ui.components.StudioCard
 import com.bkm.mathanimation.ui.components.StudioHairlineDivider
 import com.bkm.mathanimation.ui.components.StudioIconButton
 import com.bkm.mathanimation.ui.components.StudioSegmentedToggle
 import com.bkm.mathanimation.ui.theme.AccentGold
-import com.bkm.mathanimation.ui.theme.AccentPrimary
-import com.bkm.mathanimation.ui.theme.AccentPrimaryOnDark
-import com.bkm.mathanimation.ui.theme.CanvasBackdrop
-import com.bkm.mathanimation.ui.theme.CanvasBezel
-import com.bkm.mathanimation.ui.theme.CardSurface
-import com.bkm.mathanimation.ui.theme.CardSurfaceActive
 import com.bkm.mathanimation.ui.theme.MathPalette
-import com.bkm.mathanimation.ui.theme.PanelSurface
-import com.bkm.mathanimation.ui.theme.StudioBlack
-import com.bkm.mathanimation.ui.theme.StudioSurface
-import com.bkm.mathanimation.ui.theme.SubtleDivider
-import com.bkm.mathanimation.ui.theme.TextMuted
-import com.bkm.mathanimation.ui.theme.TextPrimary
-import com.bkm.mathanimation.ui.theme.TextSecondary
-import com.bkm.mathanimation.ui.theme.TimelineAltRow
+import com.bkm.mathanimation.ui.theme.StudioTheme
+import com.bkm.mathanimation.ui.theme.studioSurface
+import com.bkm.mathanimation.ui.theme.studioSurfaceHigh
+import com.bkm.mathanimation.ui.theme.studioSurfaceLow
 import com.bkm.mathanimation.viewmodel.ClipAddType
 import com.bkm.mathanimation.viewmodel.EditorViewModel
 import kotlinx.coroutines.delay
@@ -215,28 +223,29 @@ import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.roundToInt
 
-private val TimelineBlockBase = Color(0xFF20202A)
-private val AudioTeal = Color(0xFF14B8A6)
-private val TRACK_HEIGHT = 44.dp
+private val TimelineBlockBase = Color(0xFF1D1D26)
+private val AudioTeal = StudioTheme.AccentTeal
+private val TRACK_HEIGHT = 40.dp
 private val CAMERA_ROW_HEIGHT = 28.dp
 private val PARAM_ROW_HEIGHT = 26.dp
 private val AUDIO_ROW_HEIGHT = 40.dp
 private val RULER_HEIGHT = 22.dp
-private val ACTION_STRIP_HEIGHT = 34.dp
+private val ACTION_STRIP_HEIGHT = 36.dp
 private val TRIM_HANDLE_WIDTH = 18.dp
-private val TRACK_LABEL_WIDTH = 56.dp
+private val TRACK_LABEL_WIDTH = 52.dp
 private const val DEFAULT_DP_PER_SEC = 88f
 private const val MIN_DP_PER_SEC = 35f
 private const val MAX_DP_PER_SEC = 240f
 
-private sealed interface ContextPanelKey {
-    data object ToolDeck : ContextPanelKey
-    data class ClipInspector(val clipId: String) : ContextPanelKey
-    data object CameraInspector : ContextPanelKey
-    data class ParamInspector(val paramId: String) : ContextPanelKey
-    data class AudioInspector(val audioId: String) : ContextPanelKey
+private sealed interface LowerWorkspaceMode {
+    data object Timeline : LowerWorkspaceMode
+    data class ClipInspector(val clipId: String) : LowerWorkspaceMode
+    data object CameraInspector : LowerWorkspaceMode
+    data class ParamInspector(val paramId: String) : LowerWorkspaceMode
+    data class AudioInspector(val audioId: String) : LowerWorkspaceMode
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(viewModel: EditorViewModel) {
     val context = LocalContext.current
@@ -267,12 +276,17 @@ fun EditorScreen(viewModel: EditorViewModel) {
     val renderer = remember(latexCache, expressionCache) {
         MathSceneRenderer(latexCache, expressionCache)
     }
+
     var showExportDialog by remember { mutableStateOf(false) }
     var showProjectsDialog by remember { mutableStateOf(false) }
+    var showAiImportDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showLogcatDialog by remember { mutableStateOf(false) }
     var showAddParamDialog by remember { mutableStateOf(false) }
-    var isTimelineExpanded by remember { mutableStateOf(false) }
-    var isRightPanelCollapsed by remember { mutableStateOf(false) }
+    var showAddObjectSheet by remember { mutableStateOf(false) }
+    var showSlidersSheet by remember { mutableStateOf(false) }
+    var showAudioSheet by remember { mutableStateOf(false) }
+    var showDockedInspector by remember { mutableStateOf(false) }
     var isFullscreenPreview by remember { mutableStateOf(false) }
     var snapEnabled by remember { mutableStateOf(appSettings.defaultSnapEnabled) }
     var dpPerSecond by remember { mutableFloatStateOf(DEFAULT_DP_PER_SEC) }
@@ -283,6 +297,25 @@ fun EditorScreen(viewModel: EditorViewModel) {
 
     LaunchedEffect(appSettings.defaultSnapEnabled) {
         snapEnabled = appSettings.defaultSnapEnabled
+    }
+
+    LaunchedEffect(
+        selectedClipId,
+        isCameraTrackSelected,
+        selectedParameterId,
+        selectedAudioClipId
+    ) {
+        if (selectedClipId == null && !isCameraTrackSelected &&
+            selectedParameterId == null && selectedAudioClipId == null
+        ) {
+            showDockedInspector = false
+        }
+    }
+
+    LaunchedEffect(isDrawMode) {
+        if (isDrawMode) {
+            showDockedInspector = true
+        }
     }
 
     LaunchedEffect(feedbackToken) {
@@ -304,8 +337,11 @@ fun EditorScreen(viewModel: EditorViewModel) {
         }
     }
 
-    DisposableEffect(expressionCache) {
-        onDispose { expressionCache.clear() }
+    DisposableEffect(renderer, expressionCache) {
+        onDispose {
+            renderer.releaseScratch()
+            expressionCache.clear()
+        }
     }
 
     val selectedClip = remember(project.clips, selectedClipId) {
@@ -386,27 +422,36 @@ fun EditorScreen(viewModel: EditorViewModel) {
         }
     }
 
-    val topBandWeight by animateFloatAsState(
-        targetValue = if (isTimelineExpanded) 0.24f else 0.58f,
-        label = "topBandWeight"
-    )
-    val bottomBandWeight = (1f - topBandWeight).coerceIn(0.2f, 0.85f)
-
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val openRightPanelWidth = if (screenWidthDp >= 900) 300.dp else 256.dp
-    val rightPanelWidth by animateDpAsState(
-        targetValue = if (isRightPanelCollapsed) 0.dp else openRightPanelWidth,
-        label = "rightPanelWidth"
-    )
-
-    val panelKey = remember(selectedClipId, isCameraTrackSelected, selectedParameterId, selectedAudioClipId) {
-        when {
-            selectedClipId != null -> ContextPanelKey.ClipInspector(selectedClipId!!)
-            isCameraTrackSelected -> ContextPanelKey.CameraInspector
-            selectedParameterId != null -> ContextPanelKey.ParamInspector(selectedParameterId!!)
-            selectedAudioClipId != null -> ContextPanelKey.AudioInspector(selectedAudioClipId!!)
-            else -> ContextPanelKey.ToolDeck
+    val lowerMode = remember(
+        showDockedInspector,
+        selectedClipId,
+        isCameraTrackSelected,
+        selectedParameterId,
+        selectedAudioClipId
+    ) {
+        if (!showDockedInspector) {
+            LowerWorkspaceMode.Timeline
+        } else {
+            when {
+                selectedClipId != null -> LowerWorkspaceMode.ClipInspector(selectedClipId!!)
+                isCameraTrackSelected -> LowerWorkspaceMode.CameraInspector
+                selectedParameterId != null -> LowerWorkspaceMode.ParamInspector(selectedParameterId!!)
+                selectedAudioClipId != null -> LowerWorkspaceMode.AudioInspector(selectedAudioClipId!!)
+                else -> LowerWorkspaceMode.Timeline
+            }
         }
+    }
+
+    val cs = MaterialTheme.colorScheme
+
+    BackHandler(enabled = isFullscreenPreview) {
+        isFullscreenPreview = false
+    }
+    BackHandler(enabled = !isFullscreenPreview && isDrawMode) {
+        viewModel.exitDrawMode()
+    }
+    BackHandler(enabled = !isFullscreenPreview && !isDrawMode && showDockedInspector) {
+        showDockedInspector = false
     }
 
     if (isFullscreenPreview) {
@@ -428,32 +473,33 @@ fun EditorScreen(viewModel: EditorViewModel) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(CanvasBackdrop)
-                .displayCutoutPadding()
+                .background(cs.background)
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
             // =====================================================================
-            // BAND 1 — Slim Top Studio Bar (40.dp)
+            // ZONE 1 — Clean Material 3 Top Bar (52.dp)
             // =====================================================================
-            TopStudioBar(
+            PortraitTopBar(
                 projectTitle = project.title,
-                is3DMode = project.is3DMode,
                 canUndo = canUndo,
                 canRedo = canRedo,
                 hasUpdateAvailable = updateCheckState is UpdateCheckState.UpdateAvailable,
-                isRightPanelCollapsed = isRightPanelCollapsed,
                 onProjectsClick = {
                     viewModel.pause()
                     viewModel.refreshSavedProjects()
                     showProjectsDialog = true
                 },
-                onSet3DMode = viewModel::set3DMode,
+                onAiImportClick = {
+                    viewModel.pause()
+                    showAiImportDialog = true
+                },
                 onUndo = viewModel::undo,
                 onRedo = viewModel::redo,
                 onSettingsClick = {
                     viewModel.pause()
                     showSettingsDialog = true
                 },
-                onToggleRightPanel = { isRightPanelCollapsed = !isRightPanelCollapsed },
                 onExportClick = {
                     viewModel.pause()
                     viewModel.resetExportState()
@@ -461,174 +507,327 @@ fun EditorScreen(viewModel: EditorViewModel) {
                 }
             )
 
-            StudioHairlineDivider()
+            // =====================================================================
+            // ZONE 2 — Full-Width 16:9 Preview Stage
+            // =====================================================================
+            val isSketchingNow = isDrawMode && selectedClip?.mathObject is MathObject.FreehandDrawing
 
-            // =====================================================================
-            // BAND 2 — Main Stage & Sleek Context Panel
-            // =====================================================================
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(topBandWeight)
+                    .padding(horizontal = 10.dp)
+                    .aspectRatio(16f / 9f),
+                contentAlignment = Alignment.Center
             ) {
-                // Left/Center — Framed 16:9 Viewfinder Column
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .background(CanvasBackdrop)
-                        .padding(bottom = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    val isSketchingNow = isDrawMode && selectedClip?.mathObject is MathObject.FreehandDrawing
-
-                    // Canvas Container (10.dp padding, pure framed 16:9 canvas with ZERO overlapping buttons)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        PreviewStage(
-                            renderer = renderer,
-                            latexCache = latexCache,
-                            expressionCache = expressionCache,
-                            project = project,
-                            timeState = timeState,
-                            selectedClip = selectedClip,
-                            isCameraSelected = isCameraTrackSelected,
-                            isSketchingNow = isSketchingNow,
-                            activeDrawTool = activeDrawTool,
-                            activeBrushStyle = activeBrushStyle,
-                            activeInkColorHex = activeInkColorHex,
-                            activeInkWidthScale = activeInkWidthScale,
-                            feedbackPillText = feedbackPillText,
-                            canvasBackgroundHex = appSettings.canvasBackgroundHex,
-                            preview3DDetailCap = appSettings.preview3DDetailCap,
-                            onSelectClip = viewModel::selectClip,
-                            onDeselectAll = viewModel::deselectAll,
-                            onBeginGestureEdit = viewModel::beginGestureEdit,
-                            onCommitGestureEdit = viewModel::commitGestureEdit,
-                            onUpdateSelectedTransform = { x, y, scale, rot ->
-                                viewModel.updateSelectedClipTransform(x, y, scale, rot, recordUndo = false)
-                            },
-                            onUpdateVectorEndpoint = { clipId, isStart, lx, ly ->
-                                viewModel.updateVectorEndpoint(clipId, isStart, lx, ly, pushUndo = false)
-                            },
-                            onUpdateCamera = { cx, cy, zoom ->
-                                viewModel.updateCameraAtCurrentTime(cx, cy, zoom, pushUndo = false)
-                            },
-                            onOrbitCamera = viewModel::orbitCameraBy,
-                            onZoomCamera = viewModel::zoomCameraBy,
-                            onPanCamera = viewModel::panCameraBy,
-                            onAddStroke = viewModel::addStrokeToDrawing,
-                            onEraseStroke = viewModel::eraseStrokeFromDrawing,
-                            onAutoKeyframeFeedback = { tSec ->
-                                showFeedback(
-                                    "◆ Keyframe set at ${String.format(Locale.US, "%.1f", tSec)}s",
-                                    1500L
-                                )
-                            }
+                PreviewStage(
+                    renderer = renderer,
+                    latexCache = latexCache,
+                    expressionCache = expressionCache,
+                    project = project,
+                    timeState = timeState,
+                    selectedClip = selectedClip,
+                    isCameraSelected = isCameraTrackSelected,
+                    isSketchingNow = isSketchingNow,
+                    activeDrawTool = activeDrawTool,
+                    activeBrushStyle = activeBrushStyle,
+                    activeInkColorHex = activeInkColorHex,
+                    activeInkWidthScale = activeInkWidthScale,
+                    feedbackPillText = feedbackPillText,
+                    canvasBackgroundHex = appSettings.canvasBackgroundHex,
+                    preview3DDetailCap = appSettings.preview3DDetailCap,
+                    onSelectClip = { clipId ->
+                        viewModel.selectClip(clipId)
+                        if (clipId != null) {
+                            showDockedInspector = true
+                        }
+                    },
+                    onDeselectAll = {
+                        viewModel.deselectAll()
+                        showDockedInspector = false
+                    },
+                    onBeginGestureEdit = viewModel::beginGestureEdit,
+                    onCommitGestureEdit = viewModel::commitGestureEdit,
+                    onUpdateSelectedTransform = { x, y, scale, rot ->
+                        viewModel.updateSelectedClipTransform(x, y, scale, rot, recordUndo = false)
+                    },
+                    onUpdateVectorEndpoint = { clipId, isStart, lx, ly ->
+                        viewModel.updateVectorEndpoint(clipId, isStart, lx, ly, pushUndo = false)
+                    },
+                    onUpdateCamera = { cx, cy, zoom ->
+                        viewModel.updateCameraAtCurrentTime(cx, cy, zoom, pushUndo = false)
+                    },
+                    onOrbitCamera = viewModel::orbitCameraBy,
+                    onZoomCamera = viewModel::zoomCameraBy,
+                    onPanCamera = viewModel::panCameraBy,
+                    onAddStroke = viewModel::addStrokeToDrawing,
+                    onEraseStroke = viewModel::eraseStrokeFromDrawing,
+                    onAutoKeyframeFeedback = { tSec ->
+                        showFeedback(
+                            "◆ Keyframe set at ${String.format(Locale.US, "%.1f", tSec)}s",
+                            1500L
                         )
                     }
+                )
+            }
 
-                    // Dedicated Stage Transport Strip OR Draw Mode Toolbar
-                    if (isSketchingNow && selectedClip != null) {
-                        DrawModeToolbar(
-                            activeDrawTool = activeDrawTool,
-                            canUndoStroke = (selectedClip.mathObject as? MathObject.FreehandDrawing)
-                                ?.strokes?.isNotEmpty() == true,
-                            onSelectTool = viewModel::setDrawTool,
-                            onUndoStroke = { viewModel.undoLastStroke(selectedClip.id) },
-                            onDoneDrawing = viewModel::exitDrawMode
-                        )
-                    } else {
-                        StageTransportStrip(
-                            project = project,
-                            timeState = timeState,
-                            isPlaying = isPlaying,
-                            selectedClip = selectedClip,
-                            isCameraSelected = isCameraTrackSelected,
-                            isRecordingVoiceover = isRecordingVoiceover,
-                            recordingElapsedSec = recordingElapsedSec,
-                            recordingAmplitude = recordingAmplitude,
-                            onResetToStart = viewModel::resetToStart,
-                            onTogglePlay = viewModel::togglePlay,
-                            onToggleQuickKeyframe = {
-                                val t = timeState.value
-                                if (selectedClip != null) {
-                                    val localTime = (t - selectedClip.startTimeSec)
-                                        .coerceIn(0f, selectedClip.durationSec)
-                                    val hasKf = selectedClip.keyframes.any {
-                                        abs(it.timeOffsetSec - localTime) <= EditorViewModel.KEYFRAME_TOLERANCE_SEC
-                                    }
-                                    if (hasKf) {
-                                        viewModel.removeClipKeyframeAt(selectedClip.id, t)
-                                    } else {
-                                        val wasEmpty = selectedClip.keyframes.isEmpty()
-                                        viewModel.addOrUpdateClipKeyframe(selectedClip.id, t, null)
-                                        if (wasEmpty) {
-                                            showFeedback(
-                                                "Now scrub timeline & drag object on screen to animate!",
-                                                2500L
-                                            )
-                                        }
-                                    }
-                                } else if (isCameraTrackSelected) {
-                                    val hasKf = project.cameraKeyframes.any {
-                                        abs(it.timeSec - t) <= EditorViewModel.KEYFRAME_TOLERANCE_SEC
-                                    }
-                                    if (hasKf) {
-                                        viewModel.removeCameraKeyframeAt(t)
-                                    } else {
-                                        val cam = viewModel.getEffectiveCamera(t)
-                                        viewModel.addOrUpdateCameraKeyframe(
-                                            timeSec = t,
-                                            centerX = cam.centerX,
-                                            centerY = cam.centerY,
-                                            zoom = cam.zoom,
-                                            pitchDeg = cam.pitchDeg,
-                                            yawDeg = cam.yawDeg,
-                                            perspectiveStrength = cam.perspectiveStrength
+            // =====================================================================
+            // ZONE 3 — Stage Transport & Mode Bar (46.dp)
+            // =====================================================================
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSketchingNow && selectedClip != null) {
+                    DrawModeToolbar(
+                        activeDrawTool = activeDrawTool,
+                        canUndoStroke = (selectedClip.mathObject as? MathObject.FreehandDrawing)
+                            ?.strokes?.isNotEmpty() == true,
+                        onSelectTool = viewModel::setDrawTool,
+                        onUndoStroke = { viewModel.undoLastStroke(selectedClip.id) },
+                        onDoneDrawing = viewModel::exitDrawMode
+                    )
+                } else {
+                    StageTransportStrip(
+                        project = project,
+                        timeState = timeState,
+                        isPlaying = isPlaying,
+                        selectedClip = selectedClip,
+                        isCameraSelected = isCameraTrackSelected,
+                        isRecordingVoiceover = isRecordingVoiceover,
+                        recordingElapsedSec = recordingElapsedSec,
+                        recordingAmplitude = recordingAmplitude,
+                        onResetToStart = viewModel::resetToStart,
+                        onTogglePlay = viewModel::togglePlay,
+                        onSet3DMode = viewModel::set3DMode,
+                        onToggleQuickKeyframe = {
+                            val t = timeState.value
+                            if (selectedClip != null) {
+                                val localTime = (t - selectedClip.startTimeSec)
+                                    .coerceIn(0f, selectedClip.durationSec)
+                                val hasKf = selectedClip.keyframes.any {
+                                    abs(it.timeOffsetSec - localTime) <= EditorViewModel.KEYFRAME_TOLERANCE_SEC
+                                }
+                                if (hasKf) {
+                                    viewModel.removeClipKeyframeAt(selectedClip.id, t)
+                                } else {
+                                    val wasEmpty = selectedClip.keyframes.isEmpty()
+                                    viewModel.addOrUpdateClipKeyframe(selectedClip.id, t, null)
+                                    if (wasEmpty) {
+                                        showFeedback(
+                                            "Now scrub timeline & drag object on screen to animate!",
+                                            2500L
                                         )
                                     }
                                 }
-                            },
-                            onPrevKeyframe = viewModel::jumpToPreviousKeyframe,
-                            onNextKeyframe = viewModel::jumpToNextKeyframe,
-                            onResetCameraView = viewModel::resetCameraView,
-                            onEnterFullscreen = { isFullscreenPreview = true },
-                            onStopVoiceover = onVoiceoverClick
-                        )
-                    }
+                            } else if (isCameraTrackSelected) {
+                                val hasKf = project.cameraKeyframes.any {
+                                    abs(it.timeSec - t) <= EditorViewModel.KEYFRAME_TOLERANCE_SEC
+                                }
+                                if (hasKf) {
+                                    viewModel.removeCameraKeyframeAt(t)
+                                } else {
+                                    val cam = viewModel.getEffectiveCamera(t)
+                                    viewModel.addOrUpdateCameraKeyframe(
+                                        timeSec = t,
+                                        centerX = cam.centerX,
+                                        centerY = cam.centerY,
+                                        zoom = cam.zoom,
+                                        pitchDeg = cam.pitchDeg,
+                                        yawDeg = cam.yawDeg,
+                                        perspectiveStrength = cam.perspectiveStrength
+                                    )
+                                }
+                            }
+                        },
+                        onPrevKeyframe = viewModel::jumpToPreviousKeyframe,
+                        onNextKeyframe = viewModel::jumpToNextKeyframe,
+                        onResetCameraView = viewModel::resetCameraView,
+                        onEnterFullscreen = { isFullscreenPreview = true },
+                        onStopVoiceover = onVoiceoverClick
+                    )
                 }
+            }
 
-                // Right — Collapsible Context Panel (Tool Deck OR Inspector)
-                if (rightPanelWidth > 1.dp) {
-                    VerticalDivider(thickness = 0.5.dp, color = SubtleDivider)
+            // =====================================================================
+            // ZONE 4 — Adaptive Lower Workspace (Timeline always mounted + Docked Inspector overlay)
+            // =====================================================================
+            val playStartSnapshot = remember(isPlaying) { timeState.value }
+            val inspectorTimeSec by remember(isPlaying, playStartSnapshot) {
+                derivedStateOf { if (isPlaying) playStartSnapshot else timeState.value }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(cs.studioSurfaceLow)
+                ) {
+                    StudioHairlineDivider()
+
+                    TimelineActionStrip(
+                        dpPerSecond = dpPerSecond,
+                        snapEnabled = snapEnabled,
+                        selectedClip = selectedClip,
+                        selectedAudioClip = selectedAudioClip,
+                        timeState = timeState,
+                        onZoomChange = { nextDpPerSec ->
+                            dpPerSecond = nextDpPerSec.coerceIn(MIN_DP_PER_SEC, MAX_DP_PER_SEC)
+                        },
+                        onToggleSnap = { snapEnabled = !snapEnabled },
+                        onOpenInspector = { showDockedInspector = true },
+                        onSplit = {
+                            viewModel.pause()
+                            viewModel.splitSelectedAtPlayhead()
+                        },
+                        onTrimLeft = {
+                            viewModel.pause()
+                            viewModel.trimSelectedLeftToPlayhead()
+                        },
+                        onTrimRight = {
+                            viewModel.pause()
+                            viewModel.trimSelectedRightToPlayhead()
+                        },
+                        onDuplicate = {
+                            if (selectedAudioClip != null) viewModel.duplicateSelectedAudioClip()
+                            else viewModel.duplicateSelectedClip()
+                        },
+                        onDelete = {
+                            if (selectedAudioClip != null) viewModel.deleteSelectedAudioClip()
+                            else viewModel.deleteSelectedClip()
+                        }
+                    )
+
+                    StudioHairlineDivider()
+
                     Box(
                         modifier = Modifier
-                            .width(rightPanelWidth)
-                            .fillMaxHeight()
-                            .background(PanelSurface)
+                            .fillMaxWidth()
+                            .weight(1f)
                     ) {
-                        AnimatedContent(
-                            targetState = panelKey,
-                            transitionSpec = {
-                                (fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 8 }) togetherWith
-                                    (fadeOut(tween(140)) + slideOutHorizontally(tween(140)) { -it / 8 })
+                        MultiTrackTimeline(
+                            project = project,
+                            timeState = timeState,
+                            selectedClipId = selectedClipId,
+                            selectedAudioClipId = selectedAudioClipId,
+                            isCameraTrackSelected = isCameraTrackSelected,
+                            selectedParameterId = selectedParameterId,
+                            dpPerSecond = dpPerSecond,
+                            snapEnabled = snapEnabled,
+                            hapticFeedbackEnabled = appSettings.hapticFeedbackEnabled,
+                            onZoomChange = { nextDpPerSec ->
+                                dpPerSecond = nextDpPerSec.coerceIn(MIN_DP_PER_SEC, MAX_DP_PER_SEC)
                             },
-                            label = "contextPanelTransition"
-                        ) { key ->
-                            when (key) {
-                                is ContextPanelKey.ClipInspector -> {
-                                    val clip = project.clips.firstOrNull { it.id == key.clipId }
-                                    if (clip != null) {
-                                        val inspectorTime = timeState.value
+                            onSeek = {
+                                viewModel.pause()
+                                viewModel.seekTo(it)
+                            },
+                            onSelectClip = { clipId ->
+                                if (clipId != null && clipId == selectedClipId) {
+                                    showDockedInspector = true
+                                } else {
+                                    viewModel.selectClip(clipId)
+                                }
+                            },
+                            onSelectAudioClip = { audioId ->
+                                if (audioId != null && audioId == selectedAudioClipId) {
+                                    showDockedInspector = true
+                                } else {
+                                    viewModel.selectAudioClip(audioId)
+                                }
+                            },
+                            onSelectCameraTrack = {
+                                viewModel.selectCameraTrack()
+                                showDockedInspector = true
+                            },
+                            onSelectParameter = { paramId ->
+                                viewModel.selectParameter(paramId)
+                                showDockedInspector = true
+                            },
+                            onDeselectAll = {
+                                viewModel.deselectAll()
+                                showDockedInspector = false
+                            },
+                            onBeginGestureEdit = viewModel::beginGestureEdit,
+                            onCommitGestureEdit = viewModel::commitGestureEdit,
+                            onMoveClip = viewModel::moveClip,
+                            onTrimClip = viewModel::trimClip,
+                            onMoveAudioClip = viewModel::moveAudioClip,
+                            onTrimAudioClip = viewModel::trimAudioClip
+                        )
+                    }
+
+                    PortraitBottomToolDock(
+                        parameterCount = project.parameters.size,
+                        isRecordingVoiceover = isRecordingVoiceover,
+                        onAddClick = {
+                            viewModel.pause()
+                            showAddObjectSheet = true
+                        },
+                        onSlidersClick = {
+                            viewModel.pause()
+                            if (project.parameters.isEmpty()) {
+                                showAddParamDialog = true
+                            } else {
+                                showSlidersSheet = true
+                            }
+                        },
+                        onAudioClick = {
+                            viewModel.pause()
+                            if (isRecordingVoiceover) {
+                                viewModel.stopVoiceoverRecording()
+                            } else {
+                                showAudioSheet = true
+                            }
+                        },
+                        onCameraClick = {
+                            viewModel.pause()
+                            viewModel.selectCameraTrack()
+                            showDockedInspector = true
+                        },
+                        onAiClick = {
+                            viewModel.pause()
+                            showAiImportDialog = true
+                        }
+                    )
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = lowerMode != LowerWorkspaceMode.Timeline,
+                    enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { it / 6 },
+                    exit = fadeOut(tween(120)) + slideOutVertically(tween(150)) { it / 6 },
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(cs.background)
+                            .pointerInput(Unit) {}
+                    ) {
+                        when (val mode = lowerMode) {
+                            LowerWorkspaceMode.Timeline -> Unit
+
+                            is LowerWorkspaceMode.ClipInspector -> {
+                                val clip = project.clips.firstOrNull { it.id == mode.clipId }
+                                if (clip != null) {
+                                    DockedInspectorScaffold(
+                                        timeState = timeState,
+                                        durationSec = project.durationSec,
+                                        onSeek = {
+                                            viewModel.pause()
+                                            viewModel.seekTo(it)
+                                        },
+                                        onShowTimeline = { showDockedInspector = false }
+                                    ) {
                                         InspectorPanel(
                                             clip = clip,
-                                            currentTimeSec = inspectorTime,
+                                            currentTimeSec = inspectorTimeSec,
                                             is3DMode = project.is3DMode,
                                             allClips = project.clips,
                                             parameters = project.parameters,
@@ -696,13 +895,34 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                             onClearAllStrokes = viewModel::clearAllStrokes,
                                             onDuplicate = viewModel::duplicateSelectedClip,
                                             onDelete = viewModel::deleteSelectedClip,
-                                            onClose = { viewModel.selectClip(null) }
+                                            onClose = {
+                                                viewModel.deselectAll()
+                                                showDockedInspector = false
+                                            },
+                                            onSplit = {
+                                                viewModel.pause()
+                                                viewModel.splitSelectedAtPlayhead()
+                                            },
+                                            canSplit = EditorViewModel.canSplitClipAt(clip, inspectorTimeSec),
+                                            externalExpressionValidator = expressionCache,
+                                            externalLatexCache = latexCache
                                         )
                                     }
                                 }
-                                ContextPanelKey.CameraInspector -> {
+                            }
+
+                            LowerWorkspaceMode.CameraInspector -> {
+                                DockedInspectorScaffold(
+                                    timeState = timeState,
+                                    durationSec = project.durationSec,
+                                    onSeek = {
+                                        viewModel.pause()
+                                        viewModel.seekTo(it)
+                                    },
+                                    onShowTimeline = { showDockedInspector = false }
+                                ) {
                                     CameraInspectorPanel(
-                                        currentTimeSec = timeState.value,
+                                        currentTimeSec = inspectorTimeSec,
                                         cameraKeyframes = project.cameraKeyframes,
                                         is3DMode = project.is3DMode,
                                         baseCamera = CameraState(
@@ -726,15 +946,29 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                         onBeginSliderEdit = viewModel::beginGestureEdit,
                                         onCommitSliderEdit = viewModel::commitGestureEdit,
                                         hapticFeedbackEnabled = appSettings.hapticFeedbackEnabled,
-                                        onClose = viewModel::deselectAll
+                                        onClose = {
+                                            viewModel.deselectAll()
+                                            showDockedInspector = false
+                                        }
                                     )
                                 }
-                                is ContextPanelKey.ParamInspector -> {
-                                    val param = project.parameters.firstOrNull { it.id == key.paramId }
-                                    if (param != null) {
+                            }
+
+                            is LowerWorkspaceMode.ParamInspector -> {
+                                val param = project.parameters.firstOrNull { it.id == mode.paramId }
+                                if (param != null) {
+                                    DockedInspectorScaffold(
+                                        timeState = timeState,
+                                        durationSec = project.durationSec,
+                                        onSeek = {
+                                            viewModel.pause()
+                                            viewModel.seekTo(it)
+                                        },
+                                        onShowTimeline = { showDockedInspector = false }
+                                    ) {
                                         ParameterInspectorPanel(
                                             param = param,
-                                            currentTimeSec = timeState.value,
+                                            currentTimeSec = inspectorTimeSec,
                                             onUpdateValue = { value ->
                                                 viewModel.updateParameterValue(param.id, value, recordUndo = false)
                                             },
@@ -749,17 +983,34 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                             },
                                             onPrevKeyframe = viewModel::jumpToPreviousKeyframe,
                                             onNextKeyframe = viewModel::jumpToNextKeyframe,
-                                            onDelete = { viewModel.deleteParameter(param.id) },
+                                            onDelete = {
+                                                viewModel.deleteParameter(param.id)
+                                                showDockedInspector = false
+                                            },
                                             onBeginSliderEdit = viewModel::beginGestureEdit,
                                             onCommitSliderEdit = viewModel::commitGestureEdit,
                                             hapticFeedbackEnabled = appSettings.hapticFeedbackEnabled,
-                                            onClose = viewModel::deselectAll
+                                            onClose = {
+                                                viewModel.deselectAll()
+                                                showDockedInspector = false
+                                            }
                                         )
                                     }
                                 }
-                                is ContextPanelKey.AudioInspector -> {
-                                    val audio = project.audioClips.firstOrNull { it.id == key.audioId }
-                                    if (audio != null) {
+                            }
+
+                            is LowerWorkspaceMode.AudioInspector -> {
+                                val audio = project.audioClips.firstOrNull { it.id == mode.audioId }
+                                if (audio != null) {
+                                    DockedInspectorScaffold(
+                                        timeState = timeState,
+                                        durationSec = project.durationSec,
+                                        onSeek = {
+                                            viewModel.pause()
+                                            viewModel.seekTo(it)
+                                        },
+                                        onShowTimeline = { showDockedInspector = false }
+                                    ) {
                                         AudioInspectorPanel(
                                             audioClip = audio,
                                             onUpdateClip = viewModel::updateAudioClip,
@@ -768,127 +1019,76 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                             hapticFeedbackEnabled = appSettings.hapticFeedbackEnabled,
                                             onDuplicate = viewModel::duplicateSelectedAudioClip,
                                             onDelete = viewModel::deleteSelectedAudioClip,
-                                            onClose = { viewModel.selectAudioClip(null) }
+                                            onClose = {
+                                                viewModel.deselectAll()
+                                                showDockedInspector = false
+                                            },
+                                            onSplit = {
+                                                viewModel.pause()
+                                                viewModel.splitSelectedAtPlayhead()
+                                            },
+                                            canSplit = EditorViewModel.canSplitAudioClipAt(audio, inspectorTimeSec)
                                         )
                                     }
-                                }
-                                ContextPanelKey.ToolDeck -> {
-                                    ToolDeckPanel(
-                                        is3DMode = project.is3DMode,
-                                        onAddClip = { type ->
-                                            viewModel.pause()
-                                            viewModel.addClip(type)
-                                        },
-                                        onAddParameter = {
-                                            viewModel.pause()
-                                            showAddParamDialog = true
-                                        },
-                                        onSelectCamera = {
-                                            viewModel.pause()
-                                            viewModel.selectCameraTrack()
-                                        },
-                                        onImportAudio = {
-                                            viewModel.pause()
-                                            audioPickerLauncher.launch(arrayOf("audio/*"))
-                                        },
-                                        onToggleVoiceover = onVoiceoverClick
-                                    )
                                 }
                             }
                         }
                     }
                 }
             }
-
-            StudioHairlineDivider()
-
-            // =====================================================================
-            // BAND 3 — Polished Pro Timeline
-            // =====================================================================
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(bottomBandWeight)
-                    .background(StudioSurface)
-            ) {
-                TimelineActionStrip(
-                    dpPerSecond = dpPerSecond,
-                    snapEnabled = snapEnabled,
-                    isTimelineExpanded = isTimelineExpanded,
-                    selectedClip = selectedClip,
-                    selectedAudioClip = selectedAudioClip,
-                    timeState = timeState,
-                    onZoomChange = { nextDpPerSec ->
-                        dpPerSecond = nextDpPerSec.coerceIn(MIN_DP_PER_SEC, MAX_DP_PER_SEC)
-                    },
-                    onToggleSnap = { snapEnabled = !snapEnabled },
-                    onToggleExpandTimeline = { isTimelineExpanded = !isTimelineExpanded },
-                    onImportAudio = {
-                        viewModel.pause()
-                        audioPickerLauncher.launch(arrayOf("audio/*"))
-                    },
-                    onToggleVoiceover = onVoiceoverClick,
-                    onSplit = {
-                        viewModel.pause()
-                        viewModel.splitSelectedAtPlayhead()
-                    },
-                    onTrimLeft = {
-                        viewModel.pause()
-                        viewModel.trimSelectedLeftToPlayhead()
-                    },
-                    onTrimRight = {
-                        viewModel.pause()
-                        viewModel.trimSelectedRightToPlayhead()
-                    },
-                    onDuplicate = {
-                        if (selectedAudioClip != null) viewModel.duplicateSelectedAudioClip()
-                        else viewModel.duplicateSelectedClip()
-                    },
-                    onDelete = {
-                        if (selectedAudioClip != null) viewModel.deleteSelectedAudioClip()
-                        else viewModel.deleteSelectedClip()
-                    }
-                )
-
-                StudioHairlineDivider()
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                ) {
-                    MultiTrackTimeline(
-                        project = project,
-                        timeState = timeState,
-                        selectedClipId = selectedClipId,
-                        selectedAudioClipId = selectedAudioClipId,
-                        isCameraTrackSelected = isCameraTrackSelected,
-                        selectedParameterId = selectedParameterId,
-                        dpPerSecond = dpPerSecond,
-                        snapEnabled = snapEnabled,
-                        hapticFeedbackEnabled = appSettings.hapticFeedbackEnabled,
-                        onZoomChange = { nextDpPerSec ->
-                            dpPerSecond = nextDpPerSec.coerceIn(MIN_DP_PER_SEC, MAX_DP_PER_SEC)
-                        },
-                        onSeek = {
-                            viewModel.pause()
-                            viewModel.seekTo(it)
-                        },
-                        onSelectClip = viewModel::selectClip,
-                        onSelectAudioClip = viewModel::selectAudioClip,
-                        onSelectCameraTrack = viewModel::selectCameraTrack,
-                        onSelectParameter = viewModel::selectParameter,
-                        onDeselectAll = viewModel::deselectAll,
-                        onBeginGestureEdit = viewModel::beginGestureEdit,
-                        onCommitGestureEdit = viewModel::commitGestureEdit,
-                        onMoveClip = viewModel::moveClip,
-                        onTrimClip = viewModel::trimClip,
-                        onMoveAudioClip = viewModel::moveAudioClip,
-                        onTrimAudioClip = viewModel::trimAudioClip
-                    )
-                }
-            }
         }
+    }
+
+    // =========================================================================
+    // Modal Bottom Sheets (Add Object, Sliders, Audio)
+    // =========================================================================
+    if (showAddObjectSheet) {
+        AddObjectBottomSheet(
+            onDismiss = { showAddObjectSheet = false },
+            onAddClip = { type ->
+                showAddObjectSheet = false
+                viewModel.pause()
+                viewModel.addClip(type)
+                showDockedInspector = true
+            }
+        )
+    }
+
+    if (showSlidersSheet) {
+        SlidersBottomSheet(
+            parameters = project.parameters,
+            timeState = timeState,
+            onDismiss = { showSlidersSheet = false },
+            onSelectParameter = { paramId ->
+                showSlidersSheet = false
+                viewModel.selectParameter(paramId)
+                showDockedInspector = true
+            },
+            onCreateNew = {
+                showSlidersSheet = false
+                showAddParamDialog = true
+            }
+        )
+    }
+
+    if (showAudioSheet) {
+        AudioBottomSheet(
+            audioClips = project.audioClips,
+            onDismiss = { showAudioSheet = false },
+            onImportAudio = {
+                showAudioSheet = false
+                audioPickerLauncher.launch(arrayOf("audio/*"))
+            },
+            onStartVoiceover = {
+                showAudioSheet = false
+                onVoiceoverClick()
+            },
+            onSelectAudioClip = { audioId ->
+                showAudioSheet = false
+                viewModel.selectAudioClip(audioId)
+                showDockedInspector = true
+            }
+        )
     }
 
     if (showExportDialog) {
@@ -930,7 +1130,14 @@ fun EditorScreen(viewModel: EditorViewModel) {
             onClearLatexCache = viewModel::clearLatexCache,
             onResetToDefaults = viewModel::resetAppSettingsToDefaults,
             onCheckForUpdates = { viewModel.checkForUpdates(silent = false) },
+            onOpenLogcatViewer = { showLogcatDialog = true },
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showLogcatDialog) {
+        LogcatDialog(
+            onDismiss = { showLogcatDialog = false }
         )
     }
 
@@ -944,10 +1151,14 @@ fun EditorScreen(viewModel: EditorViewModel) {
                 showProjectsDialog = false
                 showFeedback("Loaded: ${template.title} — tap Play!", 2200L)
             },
-            onCreateBlankProject = {
-                viewModel.createBlankProject()
+            onCreateBlankProject = { name ->
+                viewModel.createBlankProject(name)
                 showProjectsDialog = false
-                showFeedback("Created blank scene", 1600L)
+                showFeedback("Created \"$name\"", 1600L)
+            },
+            onRenameCurrentProject = { newName ->
+                viewModel.renameCurrentProject(newName)
+                showFeedback("Renamed to \"$newName\"", 1600L)
             },
             onSaveCurrentProject = {
                 viewModel.saveCurrentProject()
@@ -979,117 +1190,114 @@ fun EditorScreen(viewModel: EditorViewModel) {
             existingNames = project.parameters.map { it.name }.toSet(),
             onCreate = { name, def, min, max ->
                 viewModel.addParameter(name, def, min, max)
+                showDockedInspector = true
             },
             onDismiss = { showAddParamDialog = false }
+        )
+    }
+
+    if (showAiImportDialog) {
+        AiSceneImportDialog(
+            onDismiss = { showAiImportDialog = false },
+            onAddAtPlayhead = { parsed ->
+                viewModel.applyAiSceneMergeAtPlayhead(parsed)
+                showAiImportDialog = false
+            },
+            onReplaceScene = { parsed ->
+                viewModel.applyAiSceneReplace(parsed)
+                showAiImportDialog = false
+            }
         )
     }
 }
 
 // =============================================================================
-// BAND 1: Slim Top Studio Bar (40.dp)
+// ZONE 1: Clean Material 3 Portrait Top Bar (52.dp)
 // =============================================================================
 @Composable
-private fun TopStudioBar(
+private fun PortraitTopBar(
     projectTitle: String,
-    is3DMode: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
     hasUpdateAvailable: Boolean,
-    isRightPanelCollapsed: Boolean,
     onProjectsClick: () -> Unit,
-    onSet3DMode: (Boolean) -> Unit,
+    onAiImportClick: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onSettingsClick: () -> Unit,
-    onToggleRightPanel: () -> Unit,
     onExportClick: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp)
-            .background(StudioSurface)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .height(52.dp)
+            .background(cs.background)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Left: App Logo + Projects & Templates pill button
-        Row(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AppLogo(size = 26.dp)
-
-            Surface(
-                onClick = onProjectsClick,
-                shape = RoundedCornerShape(50),
-                color = CardSurface,
-                border = BorderStroke(0.5.dp, SubtleDivider),
-                modifier = Modifier
-                    .height(30.dp)
-                    .widthIn(max = 200.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FolderOpen,
-                        contentDescription = "Projects & Templates",
-                        tint = AccentPrimary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = projectTitle,
-                        color = TextPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        // Center: Prominent 2D | 3D StudioSegmentedToggle
-        StudioSegmentedToggle(
-            options = remember { listOf(false to "2D", true to "3D") },
-            selected = is3DMode,
-            onSelect = onSet3DMode,
-            height = 28.dp,
-            modifier = Modifier.width(108.dp)
+        // Left: Projects & Templates tonal icon button + Project Title
+        StudioIconButton(
+            icon = Icons.Rounded.FolderOpen,
+            contentDescription = "Projects & Templates",
+            onClick = onProjectsClick,
+            tint = cs.primary,
+            containerColor = cs.studioSurfaceHigh,
+            size = 36.dp,
+            iconSize = 18.dp
         )
 
-        // Right: Undo, Redo, Settings, Right-Panel Collapse/Expand, Export pill
+        Text(
+            text = projectTitle,
+            color = cs.onSurface,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onProjectsClick)
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+        )
+
+        // Right: AI, Undo, Redo, Settings, filled M3 pill Export
         Row(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            StudioIconButton(
+                icon = Icons.Rounded.AutoAwesome,
+                contentDescription = "AI Scene Builder",
+                active = true,
+                onClick = onAiImportClick,
+                size = 34.dp,
+                iconSize = 17.dp
+            )
             StudioIconButton(
                 icon = Icons.AutoMirrored.Rounded.Undo,
                 contentDescription = "Undo",
                 enabled = canUndo,
                 onClick = onUndo,
-                size = 30.dp,
-                iconSize = 16.dp
+                size = 32.dp,
+                iconSize = 17.dp
             )
             StudioIconButton(
                 icon = Icons.AutoMirrored.Rounded.Redo,
                 contentDescription = "Redo",
                 enabled = canRedo,
                 onClick = onRedo,
-                size = 30.dp,
-                iconSize = 16.dp
+                size = 32.dp,
+                iconSize = 17.dp
             )
             Box {
                 StudioIconButton(
                     icon = Icons.Rounded.Settings,
                     contentDescription = "Settings",
                     onClick = onSettingsClick,
-                    size = 30.dp,
-                    iconSize = 16.dp
+                    size = 32.dp,
+                    iconSize = 17.dp
                 )
                 if (hasUpdateAvailable) {
                     Box(
@@ -1102,28 +1310,20 @@ private fun TopStudioBar(
                     )
                 }
             }
-            StudioIconButton(
-                icon = if (isRightPanelCollapsed) Icons.Rounded.ChevronLeft else Icons.Rounded.ChevronRight,
-                contentDescription = if (isRightPanelCollapsed) "Expand Panel" else "Collapse Panel",
-                active = !isRightPanelCollapsed,
-                onClick = onToggleRightPanel,
-                size = 30.dp,
-                iconSize = 17.dp
-            )
             Surface(
                 onClick = onExportClick,
-                shape = RoundedCornerShape(50),
-                color = AccentPrimary,
-                modifier = Modifier.height(30.dp)
+                shape = CircleShape,
+                color = cs.primary,
+                modifier = Modifier.height(34.dp)
             ) {
                 Box(
-                    modifier = Modifier.padding(horizontal = 14.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "Export",
-                        color = AccentPrimaryOnDark,
-                        fontSize = 11.sp,
+                        color = cs.onPrimary,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
@@ -1134,7 +1334,7 @@ private fun TopStudioBar(
 }
 
 // =============================================================================
-// BAND 2: Framed 16:9 Live Preview Stage (Zero overlapping control buttons)
+// ZONE 2: Full-Width 16:9 Live Preview Stage (Zero overlapping control buttons)
 // =============================================================================
 private enum class CanvasGestureMode {
     UNDECIDED,
@@ -1148,7 +1348,6 @@ private enum class CanvasGestureMode {
     CAMERA_PAN_ZOOM
 }
 
-@SuppressLint("UnusedBoxWithConstraintsScope")
 @Composable
 private fun PreviewStage(
     renderer: MathSceneRenderer,
@@ -1180,6 +1379,7 @@ private fun PreviewStage(
     onEraseStroke: (String, String) -> Unit,
     onAutoKeyframeFeedback: (Float) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val handleHitRadiusPx = with(density) { 24.dp.toPx() }
     val nearClipPadPx = with(density) { 48.dp.toPx() }
@@ -1220,735 +1420,721 @@ private fun PreviewStage(
     val latestOnEraseStroke by rememberUpdatedState(onEraseStroke)
     val latestOnAutoKeyframeFeedback by rememberUpdatedState(onAutoKeyframeFeedback)
 
-    BoxWithConstraints(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        val aspect = 16f / 9f
-        val availableAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else aspect
-        val fitModifier = if (availableAspect >= aspect) {
-            Modifier.fillMaxHeight().aspectRatio(aspect, matchHeightConstraintsFirst = true)
-        } else {
-            Modifier.fillMaxWidth().aspectRatio(aspect, matchHeightConstraintsFirst = false)
-        }
+    val canvasBorder = if (isSketchingNow) {
+        BorderStroke(2.dp, MathPalette.Blue)
+    } else {
+        BorderStroke(1.dp, cs.outlineVariant)
+    }
 
-        val canvasBorder = if (isSketchingNow) {
-            BorderStroke(2.dp, MathPalette.Blue)
-        } else {
-            BorderStroke(1.dp, CanvasBezel)
-        }
-
-        val canvasGestureModifier = if (isSketchingNow && selectedClip != null) {
-            Modifier.pointerInput(selectedClip.id, isSketchingNow, activeDrawTool) {
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        val w = size.width
-                        val h = size.height
-                        if (w <= 0 || h <= 0) return@detectDragGestures
-                        val t = timeState.value
-                        val proj = latestProject
-                        val sel = latestSelectedClip ?: return@detectDragGestures
-                        val params = ParameterEngine.evaluateParameters(proj.parameters, t)
-                        val clipMap = proj.clips.associateBy { it.id }
-                        val worldTransform = HierarchyResolver.resolveWorldTransform(
-                            clip = sel,
-                            clipMap = clipMap,
-                            timeSec = t,
-                            t = t.toDouble(),
-                            params = params,
-                            expressionCache = expressionCache
-                        ).toEvaluatedTransform()
-                        val cam = KeyframeEvaluator.evaluateCamera(
-                            proj.cameraKeyframes,
-                            t,
-                            CameraState(
-                                centerX = proj.cameraCenterX,
-                                centerY = proj.cameraCenterY,
-                                zoom = proj.cameraZoom,
-                                pitchDeg = proj.cameraPitchDeg,
-                                yawDeg = proj.cameraYawDeg,
-                                perspectiveStrength = proj.cameraPerspectiveStrength
-                            )
-                        )
-                        val mapper = WorldCoordinateMapper(w, h, cam, is3DMode = proj.is3DMode)
-                        val (wx, wy) = mapper.screenToWorldOnXYPlane(offset.x, offset.y)
-                        val (lx, ly) = InkStrokeMath.worldToClipLocal(wx, wy, worldTransform)
-
-                        when (latestDrawTool) {
-                            DrawToolMode.ERASER -> {
-                                val drawing = sel.mathObject as? MathObject.FreehandDrawing ?: return@detectDragGestures
-                                InkStrokeMath.hitTestStroke(lx, ly, drawing.strokes)?.let { hitId ->
-                                    latestOnEraseStroke(sel.id, hitId)
-                                }
-                            }
-                            DrawToolMode.FREEHAND -> {
-                                draftPoints.clear()
-                                InkStrokeMath.appendFilteredPoint(draftPoints, lx, ly)
-                                activeDraftStroke = InkStroke(
-                                    points = draftPoints.toList(),
-                                    colorHex = latestInkColorHex,
-                                    widthScale = latestInkWidthScale,
-                                    brushStyle = latestBrushStyle
-                                )
-                            }
-                            DrawToolMode.STRAIGHT_LINE, DrawToolMode.ARROW -> {
-                                dragStartLocal = lx to ly
-                                activeDraftStroke = InkStroke(
-                                    points = listOf(lx, ly, lx, ly),
-                                    colorHex = latestInkColorHex,
-                                    widthScale = latestInkWidthScale,
-                                    brushStyle = latestBrushStyle,
-                                    hasArrowHead = latestDrawTool == DrawToolMode.ARROW
-                                )
-                            }
-                        }
-                    },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        val w = size.width
-                        val h = size.height
-                        if (w <= 0 || h <= 0) return@detectDragGestures
-                        val t = timeState.value
-                        val proj = latestProject
-                        val sel = latestSelectedClip ?: return@detectDragGestures
-                        val params = ParameterEngine.evaluateParameters(proj.parameters, t)
-                        val clipMap = proj.clips.associateBy { it.id }
-                        val worldTransform = HierarchyResolver.resolveWorldTransform(
-                            clip = sel,
-                            clipMap = clipMap,
-                            timeSec = t,
-                            t = t.toDouble(),
-                            params = params,
-                            expressionCache = expressionCache
-                        ).toEvaluatedTransform()
-                        val cam = KeyframeEvaluator.evaluateCamera(
-                            proj.cameraKeyframes,
-                            t,
-                            CameraState(
-                                centerX = proj.cameraCenterX,
-                                centerY = proj.cameraCenterY,
-                                zoom = proj.cameraZoom,
-                                pitchDeg = proj.cameraPitchDeg,
-                                yawDeg = proj.cameraYawDeg,
-                                perspectiveStrength = proj.cameraPerspectiveStrength
-                            )
-                        )
-                        val mapper = WorldCoordinateMapper(w, h, cam, is3DMode = proj.is3DMode)
-                        val (wx, wy) = mapper.screenToWorldOnXYPlane(change.position.x, change.position.y)
-                        val (lx, ly) = InkStrokeMath.worldToClipLocal(wx, wy, worldTransform)
-
-                        when (latestDrawTool) {
-                            DrawToolMode.ERASER -> {
-                                val drawing = sel.mathObject as? MathObject.FreehandDrawing ?: return@detectDragGestures
-                                InkStrokeMath.hitTestStroke(lx, ly, drawing.strokes)?.let { hitId ->
-                                    latestOnEraseStroke(sel.id, hitId)
-                                }
-                            }
-                            DrawToolMode.FREEHAND -> {
-                                InkStrokeMath.appendFilteredPoint(draftPoints, lx, ly)
-                                activeDraftStroke = activeDraftStroke?.copy(points = draftPoints.toList())
-                            }
-                            DrawToolMode.STRAIGHT_LINE, DrawToolMode.ARROW -> {
-                                val (sx, sy) = dragStartLocal ?: return@detectDragGestures
-                                activeDraftStroke = activeDraftStroke?.copy(points = listOf(sx, sy, lx, ly))
-                            }
-                        }
-                    },
-                    onDragEnd = {
-                        val sel = latestSelectedClip
-                        val finished = activeDraftStroke
-                        activeDraftStroke = null
-                        dragStartLocal = null
-                        if (sel != null && finished != null && finished.points.size >= 2) {
-                            val drawing = sel.mathObject as? MathObject.FreehandDrawing
-                            val finalPts = if (latestDrawTool == DrawToolMode.FREEHAND) {
-                                InkStrokeMath.smoothStrokePoints(
-                                    rawPoints = finished.points,
-                                    iterations = 2,
-                                    strength = drawing?.smoothingStrength ?: 0.6f
-                                )
-                            } else {
-                                finished.points
-                            }
-                            latestOnAddStroke(sel.id, finished.copy(points = finalPts))
-                        }
-                        draftPoints.clear()
-                    },
-                    onDragCancel = {
-                        activeDraftStroke = null
-                        dragStartLocal = null
-                        draftPoints.clear()
-                    }
-                )
-            }
-        } else {
-            Modifier.pointerInput(isSketchingNow) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+    val canvasGestureModifier = if (isSketchingNow && selectedClip != null) {
+        Modifier.pointerInput(selectedClip.id, isSketchingNow, activeDrawTool) {
+            detectDragGestures(
+                onDragStart = { offset ->
                     val w = size.width
                     val h = size.height
-                    if (w <= 0 || h <= 0) return@awaitEachGesture
-
-                    val proj = latestProject
+                    if (w <= 0 || h <= 0) return@detectDragGestures
                     val t = timeState.value
-                    val selClip = latestSelectedClip?.takeIf {
-                        t >= it.startSec && t <= it.endSec && it.isVisible && !it.isLocked
-                    }
-                            val params = ParameterEngine.evaluateParameters(proj.parameters, t)
-                            val usesHierarchyOrPath = selClip != null &&
-                                (selClip.parentClipId.isNotBlank() || selClip.followPathClipId.isNotBlank())
-                            val gestureClipMap = if (usesHierarchyOrPath) {
-                                proj.clips.associateBy { it.id }
-                            } else {
-                                emptyMap()
-                            }
-                            fun dispatchWorldTransform(wx: Float, wy: Float, wScale: Float, wRot: Float) {
-                                if (usesHierarchyOrPath && selClip != null) {
-                                    val local = HierarchyResolver.worldToLocalTransform(
-                                        worldX = wx,
-                                        worldY = wy,
-                                        worldScale = wScale,
-                                        worldRotationDeg = wRot,
-                                        clip = selClip,
-                                        clipMap = gestureClipMap,
-                                        timeSec = t,
-                                        t = t.toDouble(),
-                                        params = params,
-                                        expressionCache = expressionCache
-                                    )
-                                    latestOnUpdateTransform(local.x, local.y, local.scale, local.rotationDeg)
-                                } else {
-                                    latestOnUpdateTransform(wx, wy, wScale, wRot)
-                                }
-                            }
-                            val camSel = latestCameraSelected
-                            val startCam = KeyframeEvaluator.evaluateCamera(
-                                proj.cameraKeyframes,
-                                t,
-                                CameraState(
-                                    centerX = proj.cameraCenterX,
-                                    centerY = proj.cameraCenterY,
-                                    zoom = proj.cameraZoom,
-                                    pitchDeg = proj.cameraPitchDeg,
-                                    yawDeg = proj.cameraYawDeg,
-                                    perspectiveStrength = proj.cameraPerspectiveStrength
-                                )
-                            )
-                            val startMapper = WorldCoordinateMapper(w, h, startCam, is3DMode = proj.is3DMode)
-                            val ox = startMapper.worldToScreenX(0f)
-                            val oy = startMapper.worldToScreenY(0f)
-                            val downWorldXY = startMapper.screenToWorldOnXYPlane(down.position.x, down.position.y)
+                    val proj = latestProject
+                    val sel = latestSelectedClip ?: return@detectDragGestures
+                    val params = ParameterEngine.evaluateParameters(proj.parameters, t)
+                    val clipMap = proj.clips.associateBy { it.id }
+                    val worldTransform = HierarchyResolver.resolveWorldTransform(
+                        clip = sel,
+                        clipMap = clipMap,
+                        timeSec = t,
+                        t = t.toDouble(),
+                        params = params,
+                        expressionCache = expressionCache
+                    ).toEvaluatedTransform()
+                    val cam = KeyframeEvaluator.evaluateCamera(
+                        proj.cameraKeyframes,
+                        t,
+                        CameraState(
+                            centerX = proj.cameraCenterX,
+                            centerY = proj.cameraCenterY,
+                            zoom = proj.cameraZoom,
+                            pitchDeg = proj.cameraPitchDeg,
+                            yawDeg = proj.cameraYawDeg,
+                            perspectiveStrength = proj.cameraPerspectiveStrength
+                        )
+                    )
+                    val mapper = WorldCoordinateMapper(w, h, cam, is3DMode = proj.is3DMode)
+                    val (wx, wy) = mapper.screenToWorldOnXYPlane(offset.x, offset.y)
+                    val (lx, ly) = InkStrokeMath.worldToClipLocal(wx, wy, worldTransform)
 
-                            val startGeom = if (selClip != null && !camSel) {
-                                CanvasHitTester.computeClipOverlayGeometry(
-                                    clip = selClip,
-                                    mapper = startMapper,
-                                    timeSec = t,
-                                    latexBitmapCache = latexCache,
-                                    project = proj,
-                                    expressionCache = expressionCache,
-                                    params = params,
-                                    minVectorTouchPadPx = nearClipPadPx,
-                                    rotationHandleOffsetPx = rotHandleOffsetPx
-                                )
-                            } else null
-
-                            val isLockedAngleArc = (selClip?.mathObject as? MathObject.AngleArc)?.let { arc ->
-                                arc.vectorAClipId.isNotBlank() && arc.vectorBClipId.isNotBlank()
-                            } ?: false
-
-                            var initialCandidate = CanvasGestureMode.UNDECIDED
-                            var isNearClip = false
-                            if (startGeom != null) {
-                                val dxStart = down.position.x
-                                val dyStart = down.position.y
-                                val corners = listOf(
-                                    startGeom.topLeft,
-                                    startGeom.topRight,
-                                    startGeom.bottomRight,
-                                    startGeom.bottomLeft
-                                )
-                                initialCandidate = when {
-                                    startGeom.vectorStart != null &&
-                                        !startGeom.isFormulaLinkedVector &&
-                                        hypot(dxStart - startGeom.vectorStart.x, dyStart - startGeom.vectorStart.y) <= handleHitRadiusPx ->
-                                        CanvasGestureMode.VECTOR_START
-                                    startGeom.vectorEnd != null &&
-                                        !startGeom.isFormulaLinkedVector &&
-                                        hypot(dxStart - startGeom.vectorEnd.x, dyStart - startGeom.vectorEnd.y) <= handleHitRadiusPx ->
-                                        CanvasGestureMode.VECTOR_END
-                                    !isLockedAngleArc &&
-                                        hypot(dxStart - startGeom.rotationHandle.x, dyStart - startGeom.rotationHandle.y) <= handleHitRadiusPx ->
-                                        CanvasGestureMode.ROTATE_HANDLE
-                                    !isLockedAngleArc &&
-                                        corners.any { c -> hypot(dxStart - c.x, dyStart - c.y) <= handleHitRadiusPx } ->
-                                        CanvasGestureMode.SCALE_CORNER
-                                    else -> {
-                                        isNearClip = CanvasHitTester.isTapNearClip(
-                                            tapX = dxStart,
-                                            tapY = dyStart,
-                                            clip = selClip!!,
-                                            project = proj,
-                                            timeSec = t,
-                                            mapper = startMapper,
-                                            latexBitmapCache = latexCache,
-                                            expressionCache = expressionCache,
-                                            params = params,
-                                            paddingPx = nearClipPadPx
-                                        )
-                                        CanvasGestureMode.UNDECIDED
-                                    }
-                                }
-                            }
-
-                            var mode = if (
-                                initialCandidate == CanvasGestureMode.VECTOR_START ||
-                                initialCandidate == CanvasGestureMode.VECTOR_END ||
-                                initialCandidate == CanvasGestureMode.ROTATE_HANDLE ||
-                                initialCandidate == CanvasGestureMode.SCALE_CORNER
-                            ) {
-                                initialCandidate
-                            } else {
-                                CanvasGestureMode.UNDECIDED
-                            }
-
-                            val startTf = startGeom?.transform
-                            val startWorldCenter = if (startTf != null) {
-                                CanvasHitTester.worldCenterForTransform(
-                                    startTf.x,
-                                    startTf.y,
-                                    startTf.scale,
-                                    startTf.rotationDeg,
-                                    startGeom.localCenterWorldX,
-                                    startGeom.localCenterWorldY
-                                )
-                            } else {
-                                0f to 0f
-                            }
-                            val startCenterScreen = Offset(
-                                startMapper.worldToScreenX(startWorldCenter.first),
-                                startMapper.worldToScreenY(startWorldCenter.second)
-                            )
-                            val startPointerAngleDeg = Math.toDegrees(
-                                atan2(
-                                    (down.position.y - startCenterScreen.y).toDouble(),
-                                    (down.position.x - startCenterScreen.x).toDouble()
-                                )
-                            ).toFloat()
-                            val startCornerDistPx = hypot(
-                                down.position.x - startCenterScreen.x,
-                                down.position.y - startCenterScreen.y
-                            ).coerceAtLeast(16f)
-
-                            var curScale = startTf?.scale ?: 1f
-                            var curRotDeg = startTf?.rotationDeg ?: 0f
-                            var curWorldCx = startWorldCenter.first
-                            var curWorldCy = startWorldCenter.second
-                            var curCamX = startCam.centerX
-                            var curCamY = startCam.centerY
-                            var curCamZoom = startCam.zoom
-                            var curCamPitch = startCam.pitchDeg
-                            var curCamYaw = startCam.yawDeg
-                            var prevCentroid3D = Offset.Zero
-                            var prevSpread3D = 0f
-
-                            val touchSlop = viewConfiguration.touchSlop
-                            var movedPastSlop = false
-                            var sawMultiTouch = false
-                            var gestureBegun = false
-                            var didMutate = false
-
-                            fun ensureGestureStarted() {
-                                if (!gestureBegun) {
-                                    gestureBegun = true
-                                    latestOnBeginGestureEdit()
-                                }
-                            }
-
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val pressed = event.changes.filter { it.pressed }
-                                    if (pressed.isEmpty()) break
-
-                                    val totalMoveFromDown = hypot(
-                                        pressed.first().position.x - down.position.x,
-                                        pressed.first().position.y - down.position.y
-                                    )
-                                    if (!movedPastSlop && totalMoveFromDown > touchSlop) {
-                                        movedPastSlop = true
-                                    }
-
-                                    if (pressed.size >= 2) {
-                                        sawMultiTouch = true
-                                        if (selClip != null && !camSel) {
-                                            if (mode != CanvasGestureMode.MULTI_CLIP_TRANSFORM) {
-                                                mode = CanvasGestureMode.MULTI_CLIP_TRANSFORM
-                                                ensureGestureStarted()
-                                            }
-                                        } else {
-                                            if (mode != CanvasGestureMode.CAMERA_PAN_ZOOM) {
-                                                mode = CanvasGestureMode.CAMERA_PAN_ZOOM
-                                                val p0 = pressed[0].position
-                                                val p1 = pressed[1].position
-                                                prevCentroid3D = (p0 + p1) * 0.5f
-                                                prevSpread3D = hypot(p1.x - p0.x, p1.y - p0.y)
-                                                ensureGestureStarted()
-                                            }
-                                        }
-                                    } else if (mode == CanvasGestureMode.UNDECIDED && movedPastSlop) {
-                                        mode = when {
-                                            (selClip == null || camSel) && proj.is3DMode -> {
-                                                ensureGestureStarted()
-                                                CanvasGestureMode.CAMERA_ORBIT_3D
-                                            }
-                                            selClip == null || camSel -> {
-                                                ensureGestureStarted()
-                                                CanvasGestureMode.CAMERA_PAN_ZOOM
-                                            }
-                                            isNearClip -> {
-                                                ensureGestureStarted()
-                                                CanvasGestureMode.DRAG_CLIP
-                                            }
-                                            else -> CanvasGestureMode.UNDECIDED
-                                        }
-                                    } else if (
-                                        (mode == CanvasGestureMode.VECTOR_START ||
-                                            mode == CanvasGestureMode.VECTOR_END ||
-                                            mode == CanvasGestureMode.ROTATE_HANDLE ||
-                                            mode == CanvasGestureMode.SCALE_CORNER) &&
-                                        movedPastSlop
-                                    ) {
-                                        ensureGestureStarted()
-                                    }
-
-                                    when (mode) {
-                                        CanvasGestureMode.VECTOR_START,
-                                        CanvasGestureMode.VECTOR_END -> {
-                                            if (selClip != null && startGeom != null && movedPastSlop) {
-                                                val pt = pressed.first().position
-                                                val scale = startGeom.transform.scale.coerceAtLeast(0.05f)
-                                                val (localX, localY) = if (proj.is3DMode) {
-                                                    val (wx, wy) = startMapper.screenToWorldOnXYPlane(pt.x, pt.y)
-                                                    val rad = Math.toRadians(startGeom.transform.rotationDeg.toDouble())
-                                                    val cosA = kotlin.math.cos(rad).toFloat()
-                                                    val sinA = kotlin.math.sin(rad).toFloat()
-                                                    val dxW = (wx - startGeom.transform.x) / scale
-                                                    val dyW = (wy - startGeom.transform.y) / scale
-                                                    (dxW * cosA - dyW * sinA) to (dxW * sinA + dyW * cosA)
-                                                } else {
-                                                    val unrot = CanvasHitTester.rotateScreenPoint(
-                                                        pt.x,
-                                                        pt.y,
-                                                        startGeom.pivotX,
-                                                        startGeom.pivotY,
-                                                        -startGeom.rotationDeg
-                                                    )
-                                                    val rawSx = ox + (unrot.x - startGeom.pivotX) / scale
-                                                    val rawSy = oy + (unrot.y - startGeom.pivotY) / scale
-                                                    startMapper.screenToWorldX(rawSx) to startMapper.screenToWorldY(rawSy)
-                                                }
-                                                val isStart = mode == CanvasGestureMode.VECTOR_START
-                                                latestOnUpdateVectorEndpoint(selClip.id, isStart, localX, localY)
-                                                didMutate = true
-                                                hudState = GestureHudState(
-                                                    isActive = true,
-                                                    text = if (isStart) {
-                                                        "Start: (${formatHud1(localX)}, ${formatHud1(localY)})"
-                                                    } else {
-                                                        "Tip: (${formatHud1(localX)}, ${formatHud1(localY)})"
-                                                    }
-                                                )
-                                                event.changes.forEach { it.consume() }
-                                            }
-                                        }
-
-                                        CanvasGestureMode.ROTATE_HANDLE -> {
-                                            if (startTf != null && startGeom != null && movedPastSlop) {
-                                                val pt = pressed.first().position
-                                                val curAngleDeg = Math.toDegrees(
-                                                    atan2(
-                                                        (pt.y - startCenterScreen.y).toDouble(),
-                                                        (pt.x - startCenterScreen.x).toDouble()
-                                                    )
-                                                ).toFloat()
-                                                val deltaDeg = normalizeAngleDeg(curAngleDeg - startPointerAngleDeg)
-                                                val rawRot = normalizeAngleDeg(startTf.rotationDeg + deltaDeg)
-                                                val snappedRot = snapAngleIfClose(rawRot)
-                                                val (newTx, newTy) = CanvasHitTester.transformPositionForWorldCenter(
-                                                    startWorldCenter.first,
-                                                    startWorldCenter.second,
-                                                    startTf.scale,
-                                                    snappedRot,
-                                                    startGeom.localCenterWorldX,
-                                                    startGeom.localCenterWorldY
-                                                )
-                                                dispatchWorldTransform(newTx, newTy, startTf.scale, snappedRot)
-                                                didMutate = true
-                                                hudState = GestureHudState(
-                                                    isActive = true,
-                                                    text = "Angle: ${snappedRot.roundToInt()}°"
-                                                )
-                                                event.changes.forEach { it.consume() }
-                                            }
-                                        }
-
-                                        CanvasGestureMode.SCALE_CORNER -> {
-                                            if (startTf != null && startGeom != null && movedPastSlop) {
-                                                val pt = pressed.first().position
-                                                val curDist = hypot(
-                                                    pt.x - startCenterScreen.x,
-                                                    pt.y - startCenterScreen.y
-                                                )
-                                                val newScale = (startTf.scale * (curDist / startCornerDistPx))
-                                                    .coerceIn(0.15f, 6.0f)
-                                                val (newTx, newTy) = CanvasHitTester.transformPositionForWorldCenter(
-                                                    startWorldCenter.first,
-                                                    startWorldCenter.second,
-                                                    newScale,
-                                                    startTf.rotationDeg,
-                                                    startGeom.localCenterWorldX,
-                                                    startGeom.localCenterWorldY
-                                                )
-                                                dispatchWorldTransform(newTx, newTy, newScale, startTf.rotationDeg)
-                                                didMutate = true
-                                                hudState = GestureHudState(
-                                                    isActive = true,
-                                                    text = "Scale: ${formatHud2(newScale)}x"
-                                                )
-                                                event.changes.forEach { it.consume() }
-                                            }
-                                        }
-
-                                        CanvasGestureMode.DRAG_CLIP -> {
-                                            if (startTf != null && startGeom != null) {
-                                                val pt = pressed.first().position
-                                                val (rawCx, rawCy) = if (proj.is3DMode) {
-                                                    val ptWorld = startMapper.screenToWorldOnXYPlane(pt.x, pt.y)
-                                                    val dxW = ptWorld.first - downWorldXY.first
-                                                    val dyW = ptWorld.second - downWorldXY.second
-                                                    (startWorldCenter.first + dxW) to (startWorldCenter.second + dyW)
-                                                } else {
-                                                    val dxPx = pt.x - down.position.x
-                                                    val dyPx = pt.y - down.position.y
-                                                    (startWorldCenter.first + dxPx / startMapper.pixelsPerUnit) to
-                                                        (startWorldCenter.second - dyPx / startMapper.pixelsPerUnit)
-                                                }
-                                                val snapX = abs(rawCx) <= 0.12f
-                                                val snapY = abs(rawCy) <= 0.12f
-                                                val snappedCx = if (snapX) 0f else rawCx
-                                                val snappedCy = if (snapY) 0f else rawCy
-                                                val (newTx, newTy) = CanvasHitTester.transformPositionForWorldCenter(
-                                                    snappedCx,
-                                                    snappedCy,
-                                                    startTf.scale,
-                                                    startTf.rotationDeg,
-                                                    startGeom.localCenterWorldX,
-                                                    startGeom.localCenterWorldY
-                                                )
-                                                dispatchWorldTransform(newTx, newTy, startTf.scale, startTf.rotationDeg)
-                                                didMutate = true
-                                                hudState = GestureHudState(
-                                                    isActive = true,
-                                                    text = "X: ${formatHud1(snappedCx)}  Y: ${formatHud1(snappedCy)}",
-                                                    snapX = snapX,
-                                                    snapY = snapY
-                                                )
-                                                event.changes.forEach { it.consume() }
-                                            }
-                                        }
-
-                                        CanvasGestureMode.MULTI_CLIP_TRANSFORM -> {
-                                            if (startGeom != null) {
-                                                val zoomFactor = event.calculateZoom()
-                                                val rotDelta = event.calculateRotation()
-                                                val panDelta = event.calculatePan()
-                                                curScale = (curScale * zoomFactor).coerceIn(0.15f, 6.0f)
-                                                curRotDeg = normalizeAngleDeg(curRotDeg + rotDelta)
-                                                curWorldCx += panDelta.x / startMapper.pixelsPerUnit
-                                                curWorldCy -= panDelta.y / startMapper.pixelsPerUnit
-                                                val (newTx, newTy) = CanvasHitTester.transformPositionForWorldCenter(
-                                                    curWorldCx,
-                                                    curWorldCy,
-                                                    curScale,
-                                                    curRotDeg,
-                                                    startGeom.localCenterWorldX,
-                                                    startGeom.localCenterWorldY
-                                                )
-                                                dispatchWorldTransform(newTx, newTy, curScale, curRotDeg)
-                                                didMutate = true
-                                                hudState = GestureHudState(
-                                                    isActive = true,
-                                                    text = "Scale: ${formatHud2(curScale)}x  Angle: ${curRotDeg.roundToInt()}°"
-                                                )
-                                                event.changes.forEach { it.consume() }
-                                            }
-                                        }
-
-                                        CanvasGestureMode.CAMERA_ORBIT_3D -> {
-                                            if (pressed.size == 1) {
-                                                val change = pressed.first()
-                                                val delta = change.position - change.previousPosition
-                                                if (delta != Offset.Zero) {
-                                                    change.consume()
-                                                    val dYaw = delta.x * 0.35f
-                                                    val dPitch = delta.y * 0.35f
-                                                    curCamYaw = normalizeAngleDeg(curCamYaw + dYaw)
-                                                    curCamPitch = (curCamPitch + dPitch).coerceIn(0f, 88f)
-                                                    latestOnOrbitCamera(dYaw, dPitch)
-                                                    didMutate = true
-                                                    hudState = GestureHudState(
-                                                        isActive = true,
-                                                        text = "Orbit: Yaw ${curCamYaw.roundToInt()}°  Pitch ${curCamPitch.roundToInt()}°"
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        CanvasGestureMode.CAMERA_PAN_ZOOM -> {
-                                            if (proj.is3DMode && pressed.size >= 2) {
-                                                val p0 = pressed[0].position
-                                                val p1 = pressed[1].position
-                                                val centroid = (p0 + p1) * 0.5f
-                                                val spread = hypot(p1.x - p0.x, p1.y - p0.y)
-                                                if (prevSpread3D > 1f) {
-                                                    pressed.forEach { it.consume() }
-                                                    val zoomFactor = (spread / prevSpread3D).coerceIn(0.85f, 1.15f)
-                                                    curCamZoom = (curCamZoom * zoomFactor).coerceIn(0.3f, 6.0f)
-                                                    latestOnZoomCamera(zoomFactor)
-
-                                                    val panDelta = centroid - prevCentroid3D
-                                                    val curPpu = (h.toFloat() / WorldCoordinateMapper.DEFAULT_WORLD_HEIGHT) * curCamZoom
-                                                    val dxW = panDelta.x / curPpu
-                                                    val dyW = -panDelta.y / curPpu
-                                                    curCamX = (curCamX - dxW).coerceIn(-12f, 12f)
-                                                    curCamY = (curCamY - dyW).coerceIn(-12f, 12f)
-                                                    latestOnPanCamera(dxW, dyW)
-                                                    didMutate = true
-                                                    hudState = GestureHudState(
-                                                        isActive = true,
-                                                        text = "Camera: ${formatHud2(curCamZoom)}x  (${formatHud1(curCamX)}, ${formatHud1(curCamY)})"
-                                                    )
-                                                }
-                                                prevCentroid3D = centroid
-                                                prevSpread3D = spread
-                                            } else {
-                                                val zoomFactor = event.calculateZoom()
-                                                val panDelta = event.calculatePan()
-                                                if (abs(zoomFactor - 1f) > 1e-4f || panDelta != Offset.Zero) {
-                                                    curCamZoom = (curCamZoom * zoomFactor).coerceIn(0.3f, 6.0f)
-                                                    val curPpu = (h.toFloat() / WorldCoordinateMapper.DEFAULT_WORLD_HEIGHT) * curCamZoom
-                                                    curCamX = (curCamX - panDelta.x / curPpu).coerceIn(-12f, 12f)
-                                                    curCamY = (curCamY + panDelta.y / curPpu).coerceIn(-12f, 12f)
-                                                    latestOnUpdateCamera(curCamX, curCamY, curCamZoom)
-                                                    didMutate = true
-                                                    hudState = GestureHudState(
-                                                        isActive = true,
-                                                        text = "Camera: ${formatHud2(curCamZoom)}x  (${formatHud1(curCamX)}, ${formatHud1(curCamY)})"
-                                                    )
-                                                    event.changes.forEach { it.consume() }
-                                                }
-                                            }
-                                        }
-
-                                        CanvasGestureMode.UNDECIDED -> Unit
-                                    }
-                                }
-
-                                // Single tap selection / deselection
-                                if (!movedPastSlop && !sawMultiTouch) {
-                                    val hitId = CanvasHitTester.hitTest(
-                                        tapX = down.position.x,
-                                        tapY = down.position.y,
-                                        project = proj,
-                                        timeSec = t,
-                                        mapper = startMapper,
-                                        latexBitmapCache = latexCache,
-                                        expressionCache = expressionCache,
-                                        touchTolerancePx = tapTolerancePx
-                                    )
-                                    if (hitId != null) {
-                                        latestOnSelectClip(hitId)
-                                    } else {
-                                        latestOnDeselectAll()
-                                    }
-                                } else if (didMutate) {
-                                    val shouldShowAutoKf = when (mode) {
-                                        CanvasGestureMode.CAMERA_PAN_ZOOM,
-                                        CanvasGestureMode.CAMERA_ORBIT_3D -> proj.cameraKeyframes.isNotEmpty()
-                                        CanvasGestureMode.DRAG_CLIP,
-                                        CanvasGestureMode.SCALE_CORNER,
-                                        CanvasGestureMode.ROTATE_HANDLE,
-                                        CanvasGestureMode.MULTI_CLIP_TRANSFORM -> selClip?.keyframes?.isNotEmpty() == true
-                                        else -> false
-                                    }
-                                    if (shouldShowAutoKf) {
-                                        latestOnAutoKeyframeFeedback(t)
-                                    }
-                                }
-                            } finally {
-                                if (gestureBegun) {
-                                    latestOnCommitGestureEdit()
-                                }
-                                hudState = GestureHudState()
+                    when (latestDrawTool) {
+                        DrawToolMode.ERASER -> {
+                            val drawing = sel.mathObject as? MathObject.FreehandDrawing ?: return@detectDragGestures
+                            InkStrokeMath.hitTestStroke(lx, ly, drawing.strokes)?.let { hitId ->
+                                latestOnEraseStroke(sel.id, hitId)
                             }
                         }
+                        DrawToolMode.FREEHAND -> {
+                            draftPoints.clear()
+                            InkStrokeMath.appendFilteredPoint(draftPoints, lx, ly)
+                            activeDraftStroke = InkStroke(
+                                points = draftPoints.toList(),
+                                colorHex = latestInkColorHex,
+                                widthScale = latestInkWidthScale,
+                                brushStyle = latestBrushStyle
+                            )
+                        }
+                        DrawToolMode.STRAIGHT_LINE, DrawToolMode.ARROW -> {
+                            dragStartLocal = lx to ly
+                            activeDraftStroke = InkStroke(
+                                points = listOf(lx, ly, lx, ly),
+                                colorHex = latestInkColorHex,
+                                widthScale = latestInkWidthScale,
+                                brushStyle = latestBrushStyle,
+                                hasArrowHead = latestDrawTool == DrawToolMode.ARROW
+                            )
+                        }
                     }
-        }
-
-        Box(
-            modifier = fitModifier
-                .clip(RoundedCornerShape(10.dp))
-                .border(canvasBorder, RoundedCornerShape(10.dp))
-                .background(Color(canvasBackgroundHex))
-        ) {
-            // Exact 16:9 Canvas with Draw Mode or Multi-Touch Pointer Input
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(canvasGestureModifier)
-            ) {
-                drawIntoCanvas { canvas ->
-                    renderer.renderFrame(
-                        canvas = canvas.nativeCanvas,
-                        width = size.width.toInt(),
-                        height = size.height.toInt(),
-                        project = project,
-                        timeSec = timeState.value,
-                        backgroundColorHex = canvasBackgroundHex,
-                        surface3DDetailCap = preview3DDetailCap,
-                        draftClipId = if (isSketchingNow) selectedClip?.id else null,
-                        draftStroke = if (isSketchingNow) activeDraftStroke else null
+                },
+                onDrag = { change, _ ->
+                    change.consume()
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 0 || h <= 0) return@detectDragGestures
+                    val t = timeState.value
+                    val proj = latestProject
+                    val sel = latestSelectedClip ?: return@detectDragGestures
+                    val params = ParameterEngine.evaluateParameters(proj.parameters, t)
+                    val clipMap = proj.clips.associateBy { it.id }
+                    val worldTransform = HierarchyResolver.resolveWorldTransform(
+                        clip = sel,
+                        clipMap = clipMap,
+                        timeSec = t,
+                        t = t.toDouble(),
+                        params = params,
+                        expressionCache = expressionCache
+                    ).toEvaluatedTransform()
+                    val cam = KeyframeEvaluator.evaluateCamera(
+                        proj.cameraKeyframes,
+                        t,
+                        CameraState(
+                            centerX = proj.cameraCenterX,
+                            centerY = proj.cameraCenterY,
+                            zoom = proj.cameraZoom,
+                            pitchDeg = proj.cameraPitchDeg,
+                            yawDeg = proj.cameraYawDeg,
+                            perspectiveStrength = proj.cameraPerspectiveStrength
+                        )
                     )
+                    val mapper = WorldCoordinateMapper(w, h, cam, is3DMode = proj.is3DMode)
+                    val (wx, wy) = mapper.screenToWorldOnXYPlane(change.position.x, change.position.y)
+                    val (lx, ly) = InkStrokeMath.worldToClipLocal(wx, wy, worldTransform)
+
+                    when (latestDrawTool) {
+                        DrawToolMode.ERASER -> {
+                            val drawing = sel.mathObject as? MathObject.FreehandDrawing ?: return@detectDragGestures
+                            InkStrokeMath.hitTestStroke(lx, ly, drawing.strokes)?.let { hitId ->
+                                latestOnEraseStroke(sel.id, hitId)
+                            }
+                        }
+                        DrawToolMode.FREEHAND -> {
+                            InkStrokeMath.appendFilteredPoint(draftPoints, lx, ly)
+                            activeDraftStroke = activeDraftStroke?.copy(points = draftPoints.toList())
+                        }
+                        DrawToolMode.STRAIGHT_LINE, DrawToolMode.ARROW -> {
+                            val (sx, sy) = dragStartLocal ?: return@detectDragGestures
+                            activeDraftStroke = activeDraftStroke?.copy(points = listOf(sx, sy, lx, ly))
+                        }
+                    }
+                },
+                onDragEnd = {
+                    val sel = latestSelectedClip
+                    val finished = activeDraftStroke
+                    activeDraftStroke = null
+                    dragStartLocal = null
+                    if (sel != null && finished != null && finished.points.size >= 2) {
+                        val drawing = sel.mathObject as? MathObject.FreehandDrawing
+                        val finalPts = if (latestDrawTool == DrawToolMode.FREEHAND) {
+                            InkStrokeMath.smoothStrokePoints(
+                                rawPoints = finished.points,
+                                iterations = 2,
+                                strength = drawing?.smoothingStrength ?: 0.6f
+                            )
+                        } else {
+                            finished.points
+                        }
+                        latestOnAddStroke(sel.id, finished.copy(points = finalPts))
+                    }
+                    draftPoints.clear()
+                },
+                onDragCancel = {
+                    activeDraftStroke = null
+                    dragStartLocal = null
+                    draftPoints.clear()
+                }
+            )
+        }
+    } else {
+        Modifier.pointerInput(isSketchingNow) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val w = size.width
+                val h = size.height
+                if (w <= 0 || h <= 0) return@awaitEachGesture
+
+                val proj = latestProject
+                val t = timeState.value
+                val selClip = latestSelectedClip?.takeIf {
+                    t >= it.startSec && t <= it.endSec && it.isVisible && !it.isLocked
+                }
+                val params = ParameterEngine.evaluateParameters(proj.parameters, t)
+                val usesHierarchyOrPath = selClip != null &&
+                    (selClip.parentClipId.isNotBlank() || selClip.followPathClipId.isNotBlank())
+                val gestureClipMap = if (usesHierarchyOrPath) {
+                    proj.clips.associateBy { it.id }
+                } else {
+                    emptyMap()
+                }
+                fun dispatchWorldTransform(wx: Float, wy: Float, wScale: Float, wRot: Float) {
+                    if (usesHierarchyOrPath && selClip != null) {
+                        val local = HierarchyResolver.worldToLocalTransform(
+                            worldX = wx,
+                            worldY = wy,
+                            worldScale = wScale,
+                            worldRotationDeg = wRot,
+                            clip = selClip,
+                            clipMap = gestureClipMap,
+                            timeSec = t,
+                            t = t.toDouble(),
+                            params = params,
+                            expressionCache = expressionCache
+                        )
+                        latestOnUpdateTransform(local.x, local.y, local.scale, local.rotationDeg)
+                    } else {
+                        latestOnUpdateTransform(wx, wy, wScale, wRot)
+                    }
+                }
+                val camSel = latestCameraSelected
+                val startCam = KeyframeEvaluator.evaluateCamera(
+                    proj.cameraKeyframes,
+                    t,
+                    CameraState(
+                        centerX = proj.cameraCenterX,
+                        centerY = proj.cameraCenterY,
+                        zoom = proj.cameraZoom,
+                        pitchDeg = proj.cameraPitchDeg,
+                        yawDeg = proj.cameraYawDeg,
+                        perspectiveStrength = proj.cameraPerspectiveStrength
+                    )
+                )
+                val startMapper = WorldCoordinateMapper(w, h, startCam, is3DMode = proj.is3DMode)
+                val ox = startMapper.worldToScreenX(0f)
+                val oy = startMapper.worldToScreenY(0f)
+                val downWorldXY = startMapper.screenToWorldOnXYPlane(down.position.x, down.position.y)
+
+                val startGeom = if (selClip != null && !camSel) {
+                    CanvasHitTester.computeClipOverlayGeometry(
+                        clip = selClip,
+                        mapper = startMapper,
+                        timeSec = t,
+                        latexBitmapCache = latexCache,
+                        project = proj,
+                        expressionCache = expressionCache,
+                        params = params,
+                        minVectorTouchPadPx = nearClipPadPx,
+                        rotationHandleOffsetPx = rotHandleOffsetPx
+                    )
+                } else null
+
+                val isLockedAngleArc = (selClip?.mathObject as? MathObject.AngleArc)?.let { arc ->
+                    arc.vectorAClipId.isNotBlank() && arc.vectorBClipId.isNotBlank()
+                } ?: false
+
+                var initialCandidate = CanvasGestureMode.UNDECIDED
+                var isNearClip = false
+                if (startGeom != null) {
+                    val dxStart = down.position.x
+                    val dyStart = down.position.y
+                    val corners = listOf(
+                        startGeom.topLeft,
+                        startGeom.topRight,
+                        startGeom.bottomRight,
+                        startGeom.bottomLeft
+                    )
+                    initialCandidate = when {
+                        startGeom.vectorStart != null &&
+                            !startGeom.isFormulaLinkedVector &&
+                            hypot(dxStart - startGeom.vectorStart.x, dyStart - startGeom.vectorStart.y) <= handleHitRadiusPx ->
+                            CanvasGestureMode.VECTOR_START
+                        startGeom.vectorEnd != null &&
+                            !startGeom.isFormulaLinkedVector &&
+                            hypot(dxStart - startGeom.vectorEnd.x, dyStart - startGeom.vectorEnd.y) <= handleHitRadiusPx ->
+                            CanvasGestureMode.VECTOR_END
+                        !isLockedAngleArc &&
+                            hypot(dxStart - startGeom.rotationHandle.x, dyStart - startGeom.rotationHandle.y) <= handleHitRadiusPx ->
+                            CanvasGestureMode.ROTATE_HANDLE
+                        !isLockedAngleArc &&
+                            corners.any { c -> hypot(dxStart - c.x, dyStart - c.y) <= handleHitRadiusPx } ->
+                            CanvasGestureMode.SCALE_CORNER
+                        else -> {
+                            isNearClip = CanvasHitTester.isTapNearClip(
+                                tapX = dxStart,
+                                tapY = dyStart,
+                                clip = selClip!!,
+                                project = proj,
+                                timeSec = t,
+                                mapper = startMapper,
+                                latexBitmapCache = latexCache,
+                                expressionCache = expressionCache,
+                                params = params,
+                                paddingPx = nearClipPadPx
+                            )
+                            CanvasGestureMode.UNDECIDED
+                        }
+                    }
+                }
+
+                var mode = if (
+                    initialCandidate == CanvasGestureMode.VECTOR_START ||
+                    initialCandidate == CanvasGestureMode.VECTOR_END ||
+                    initialCandidate == CanvasGestureMode.ROTATE_HANDLE ||
+                    initialCandidate == CanvasGestureMode.SCALE_CORNER
+                ) {
+                    initialCandidate
+                } else {
+                    CanvasGestureMode.UNDECIDED
+                }
+
+                val startTf = startGeom?.transform
+                val startWorldCenter = if (startTf != null) {
+                    CanvasHitTester.worldCenterForTransform(
+                        startTf.x,
+                        startTf.y,
+                        startTf.scale,
+                        startTf.rotationDeg,
+                        startGeom.localCenterWorldX,
+                        startGeom.localCenterWorldY
+                    )
+                } else {
+                    0f to 0f
+                }
+                val startCenterScreen = Offset(
+                    startMapper.worldToScreenX(startWorldCenter.first),
+                    startMapper.worldToScreenY(startWorldCenter.second)
+                )
+                val startPointerAngleDeg = Math.toDegrees(
+                    atan2(
+                        (down.position.y - startCenterScreen.y).toDouble(),
+                        (down.position.x - startCenterScreen.x).toDouble()
+                    )
+                ).toFloat()
+                val startCornerDistPx = hypot(
+                    down.position.x - startCenterScreen.x,
+                    down.position.y - startCenterScreen.y
+                ).coerceAtLeast(16f)
+
+                var curScale = startTf?.scale ?: 1f
+                var curRotDeg = startTf?.rotationDeg ?: 0f
+                var curWorldCx = startWorldCenter.first
+                var curWorldCy = startWorldCenter.second
+                var curCamX = startCam.centerX
+                var curCamY = startCam.centerY
+                var curCamZoom = startCam.zoom
+                var curCamPitch = startCam.pitchDeg
+                var curCamYaw = startCam.yawDeg
+                var prevCentroid3D = Offset.Zero
+                var prevSpread3D = 0f
+
+                val touchSlop = viewConfiguration.touchSlop
+                var movedPastSlop = false
+                var sawMultiTouch = false
+                var gestureBegun = false
+                var didMutate = false
+
+                fun ensureGestureStarted() {
+                    if (!gestureBegun) {
+                        gestureBegun = true
+                        latestOnBeginGestureEdit()
+                    }
+                }
+
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+
+                        val totalMoveFromDown = hypot(
+                            pressed.first().position.x - down.position.x,
+                            pressed.first().position.y - down.position.y
+                        )
+                        if (!movedPastSlop && totalMoveFromDown > touchSlop) {
+                            movedPastSlop = true
+                        }
+
+                        if (pressed.size >= 2) {
+                            sawMultiTouch = true
+                            if (selClip != null && !camSel) {
+                                if (mode != CanvasGestureMode.MULTI_CLIP_TRANSFORM) {
+                                    mode = CanvasGestureMode.MULTI_CLIP_TRANSFORM
+                                    ensureGestureStarted()
+                                }
+                            } else {
+                                if (mode != CanvasGestureMode.CAMERA_PAN_ZOOM) {
+                                    mode = CanvasGestureMode.CAMERA_PAN_ZOOM
+                                    val p0 = pressed[0].position
+                                    val p1 = pressed[1].position
+                                    prevCentroid3D = (p0 + p1) * 0.5f
+                                    prevSpread3D = hypot(p1.x - p0.x, p1.y - p0.y)
+                                    ensureGestureStarted()
+                                }
+                            }
+                        } else if (mode == CanvasGestureMode.UNDECIDED && movedPastSlop) {
+                            mode = when {
+                                (selClip == null || camSel) && proj.is3DMode -> {
+                                    ensureGestureStarted()
+                                    CanvasGestureMode.CAMERA_ORBIT_3D
+                                }
+                                selClip == null || camSel -> {
+                                    ensureGestureStarted()
+                                    CanvasGestureMode.CAMERA_PAN_ZOOM
+                                }
+                                isNearClip -> {
+                                    ensureGestureStarted()
+                                    CanvasGestureMode.DRAG_CLIP
+                                }
+                                else -> CanvasGestureMode.UNDECIDED
+                            }
+                        } else if (
+                            (mode == CanvasGestureMode.VECTOR_START ||
+                                mode == CanvasGestureMode.VECTOR_END ||
+                                mode == CanvasGestureMode.ROTATE_HANDLE ||
+                                mode == CanvasGestureMode.SCALE_CORNER) &&
+                            movedPastSlop
+                        ) {
+                            ensureGestureStarted()
+                        }
+
+                        when (mode) {
+                            CanvasGestureMode.VECTOR_START,
+                            CanvasGestureMode.VECTOR_END -> {
+                                if (selClip != null && startGeom != null && movedPastSlop) {
+                                    val pt = pressed.first().position
+                                    val scale = startGeom.transform.scale.coerceAtLeast(0.05f)
+                                    val (localX, localY) = if (proj.is3DMode) {
+                                        val (wx, wy) = startMapper.screenToWorldOnXYPlane(pt.x, pt.y)
+                                        val rad = Math.toRadians(startGeom.transform.rotationDeg.toDouble())
+                                        val cosA = kotlin.math.cos(rad).toFloat()
+                                        val sinA = kotlin.math.sin(rad).toFloat()
+                                        val dxW = (wx - startGeom.transform.x) / scale
+                                        val dyW = (wy - startGeom.transform.y) / scale
+                                        (dxW * cosA - dyW * sinA) to (dxW * sinA + dyW * cosA)
+                                    } else {
+                                        val unrot = CanvasHitTester.rotateScreenPoint(
+                                            pt.x,
+                                            pt.y,
+                                            startGeom.pivotX,
+                                            startGeom.pivotY,
+                                            -startGeom.rotationDeg
+                                        )
+                                        val rawSx = ox + (unrot.x - startGeom.pivotX) / scale
+                                        val rawSy = oy + (unrot.y - startGeom.pivotY) / scale
+                                        startMapper.screenToWorldX(rawSx) to startMapper.screenToWorldY(rawSy)
+                                    }
+                                    val isStart = mode == CanvasGestureMode.VECTOR_START
+                                    latestOnUpdateVectorEndpoint(selClip.id, isStart, localX, localY)
+                                    didMutate = true
+                                    hudState = GestureHudState(
+                                        isActive = true,
+                                        text = if (isStart) {
+                                            "Start: (${formatHud1(localX)}, ${formatHud1(localY)})"
+                                        } else {
+                                            "Tip: (${formatHud1(localX)}, ${formatHud1(localY)})"
+                                        }
+                                    )
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+
+                            CanvasGestureMode.ROTATE_HANDLE -> {
+                                if (startTf != null && startGeom != null && movedPastSlop) {
+                                    val pt = pressed.first().position
+                                    val curAngleDeg = Math.toDegrees(
+                                        atan2(
+                                            (pt.y - startCenterScreen.y).toDouble(),
+                                            (pt.x - startCenterScreen.x).toDouble()
+                                        )
+                                    ).toFloat()
+                                    val deltaDeg = normalizeAngleDeg(curAngleDeg - startPointerAngleDeg)
+                                    val rawRot = normalizeAngleDeg(startTf.rotationDeg + deltaDeg)
+                                    val snappedRot = snapAngleIfClose(rawRot)
+                                    val (newTx, newTy) = CanvasHitTester.transformPositionForWorldCenter(
+                                        startWorldCenter.first,
+                                        startWorldCenter.second,
+                                        startTf.scale,
+                                        snappedRot,
+                                        startGeom.localCenterWorldX,
+                                        startGeom.localCenterWorldY
+                                    )
+                                    dispatchWorldTransform(newTx, newTy, startTf.scale, snappedRot)
+                                    didMutate = true
+                                    hudState = GestureHudState(
+                                        isActive = true,
+                                        text = "Angle: ${snappedRot.roundToInt()}°"
+                                    )
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+
+                            CanvasGestureMode.SCALE_CORNER -> {
+                                if (startTf != null && startGeom != null && movedPastSlop) {
+                                    val pt = pressed.first().position
+                                    val curDist = hypot(
+                                        pt.x - startCenterScreen.x,
+                                        pt.y - startCenterScreen.y
+                                    )
+                                    val newScale = (startTf.scale * (curDist / startCornerDistPx))
+                                        .coerceIn(0.15f, 6.0f)
+                                    val (newTx, newTy) = CanvasHitTester.transformPositionForWorldCenter(
+                                        startWorldCenter.first,
+                                        startWorldCenter.second,
+                                        newScale,
+                                        startTf.rotationDeg,
+                                        startGeom.localCenterWorldX,
+                                        startGeom.localCenterWorldY
+                                    )
+                                    dispatchWorldTransform(newTx, newTy, newScale, startTf.rotationDeg)
+                                    didMutate = true
+                                    hudState = GestureHudState(
+                                        isActive = true,
+                                        text = "Scale: ${formatHud2(newScale)}x"
+                                    )
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+
+                            CanvasGestureMode.DRAG_CLIP -> {
+                                if (startTf != null && startGeom != null) {
+                                    val pt = pressed.first().position
+                                    val (rawCx, rawCy) = if (proj.is3DMode) {
+                                        val ptWorld = startMapper.screenToWorldOnXYPlane(pt.x, pt.y)
+                                        val dxW = ptWorld.first - downWorldXY.first
+                                        val dyW = ptWorld.second - downWorldXY.second
+                                        (startWorldCenter.first + dxW) to (startWorldCenter.second + dyW)
+                                    } else {
+                                        val dxPx = pt.x - down.position.x
+                                        val dyPx = pt.y - down.position.y
+                                        (startWorldCenter.first + dxPx / startMapper.pixelsPerUnit) to
+                                            (startWorldCenter.second - dyPx / startMapper.pixelsPerUnit)
+                                    }
+                                    val snapX = abs(rawCx) <= 0.12f
+                                    val snapY = abs(rawCy) <= 0.12f
+                                    val snappedCx = if (snapX) 0f else rawCx
+                                    val snappedCy = if (snapY) 0f else rawCy
+                                    val (newTx, newTy) = CanvasHitTester.transformPositionForWorldCenter(
+                                        snappedCx,
+                                        snappedCy,
+                                        startTf.scale,
+                                        startTf.rotationDeg,
+                                        startGeom.localCenterWorldX,
+                                        startGeom.localCenterWorldY
+                                    )
+                                    dispatchWorldTransform(newTx, newTy, startTf.scale, startTf.rotationDeg)
+                                    didMutate = true
+                                    hudState = GestureHudState(
+                                        isActive = true,
+                                        text = "X: ${formatHud1(snappedCx)}  Y: ${formatHud1(snappedCy)}",
+                                        snapX = snapX,
+                                        snapY = snapY
+                                    )
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+
+                            CanvasGestureMode.MULTI_CLIP_TRANSFORM -> {
+                                if (startGeom != null) {
+                                    val zoomFactor = event.calculateZoom()
+                                    val rotDelta = event.calculateRotation()
+                                    val panDelta = event.calculatePan()
+                                    curScale = (curScale * zoomFactor).coerceIn(0.15f, 6.0f)
+                                    curRotDeg = normalizeAngleDeg(curRotDeg + rotDelta)
+                                    curWorldCx += panDelta.x / startMapper.pixelsPerUnit
+                                    curWorldCy -= panDelta.y / startMapper.pixelsPerUnit
+                                    val (newTx, newTy) = CanvasHitTester.transformPositionForWorldCenter(
+                                        curWorldCx,
+                                        curWorldCy,
+                                        curScale,
+                                        curRotDeg,
+                                        startGeom.localCenterWorldX,
+                                        startGeom.localCenterWorldY
+                                    )
+                                    dispatchWorldTransform(newTx, newTy, curScale, curRotDeg)
+                                    didMutate = true
+                                    hudState = GestureHudState(
+                                        isActive = true,
+                                        text = "Scale: ${formatHud2(curScale)}x  Angle: ${curRotDeg.roundToInt()}°"
+                                    )
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+
+                            CanvasGestureMode.CAMERA_ORBIT_3D -> {
+                                if (pressed.size == 1) {
+                                    val change = pressed.first()
+                                    val delta = change.position - change.previousPosition
+                                    if (delta != Offset.Zero) {
+                                        change.consume()
+                                        val dYaw = delta.x * 0.35f
+                                        val dPitch = delta.y * 0.35f
+                                        curCamYaw = normalizeAngleDeg(curCamYaw + dYaw)
+                                        curCamPitch = (curCamPitch + dPitch).coerceIn(0f, 88f)
+                                        latestOnOrbitCamera(dYaw, dPitch)
+                                        didMutate = true
+                                        hudState = GestureHudState(
+                                            isActive = true,
+                                            text = "Orbit: Yaw ${curCamYaw.roundToInt()}°  Pitch ${curCamPitch.roundToInt()}°"
+                                        )
+                                    }
+                                }
+                            }
+
+                            CanvasGestureMode.CAMERA_PAN_ZOOM -> {
+                                if (proj.is3DMode && pressed.size >= 2) {
+                                    val p0 = pressed[0].position
+                                    val p1 = pressed[1].position
+                                    val centroid = (p0 + p1) * 0.5f
+                                    val spread = hypot(p1.x - p0.x, p1.y - p0.y)
+                                    if (prevSpread3D > 1f) {
+                                        pressed.forEach { it.consume() }
+                                        val zoomFactor = (spread / prevSpread3D).coerceIn(0.85f, 1.15f)
+                                        curCamZoom = (curCamZoom * zoomFactor).coerceIn(0.3f, 6.0f)
+                                        latestOnZoomCamera(zoomFactor)
+
+                                        val panDelta = centroid - prevCentroid3D
+                                        val curPpu = (h.toFloat() / WorldCoordinateMapper.DEFAULT_WORLD_HEIGHT) * curCamZoom
+                                        val dxW = panDelta.x / curPpu
+                                        val dyW = -panDelta.y / curPpu
+                                        curCamX = (curCamX - dxW).coerceIn(-12f, 12f)
+                                        curCamY = (curCamY - dyW).coerceIn(-12f, 12f)
+                                        latestOnPanCamera(dxW, dyW)
+                                        didMutate = true
+                                        hudState = GestureHudState(
+                                            isActive = true,
+                                            text = "Camera: ${formatHud2(curCamZoom)}x  (${formatHud1(curCamX)}, ${formatHud1(curCamY)})"
+                                        )
+                                    }
+                                    prevCentroid3D = centroid
+                                    prevSpread3D = spread
+                                } else {
+                                    val zoomFactor = event.calculateZoom()
+                                    val panDelta = event.calculatePan()
+                                    if (abs(zoomFactor - 1f) > 1e-4f || panDelta != Offset.Zero) {
+                                        curCamZoom = (curCamZoom * zoomFactor).coerceIn(0.3f, 6.0f)
+                                        val curPpu = (h.toFloat() / WorldCoordinateMapper.DEFAULT_WORLD_HEIGHT) * curCamZoom
+                                        curCamX = (curCamX - panDelta.x / curPpu).coerceIn(-12f, 12f)
+                                        curCamY = (curCamY + panDelta.y / curPpu).coerceIn(-12f, 12f)
+                                        latestOnUpdateCamera(curCamX, curCamY, curCamZoom)
+                                        didMutate = true
+                                        hudState = GestureHudState(
+                                            isActive = true,
+                                            text = "Camera: ${formatHud2(curCamZoom)}x  (${formatHud1(curCamX)}, ${formatHud1(curCamY)})"
+                                        )
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            }
+
+                            CanvasGestureMode.UNDECIDED -> Unit
+                        }
+                    }
+
+                    // Single tap selection / deselection
+                    if (!movedPastSlop && !sawMultiTouch) {
+                        val hitId = CanvasHitTester.hitTest(
+                            tapX = down.position.x,
+                            tapY = down.position.y,
+                            project = proj,
+                            timeSec = t,
+                            mapper = startMapper,
+                            latexBitmapCache = latexCache,
+                            expressionCache = expressionCache,
+                            touchTolerancePx = tapTolerancePx
+                        )
+                        if (hitId != null) {
+                            latestOnSelectClip(hitId)
+                        } else {
+                            latestOnDeselectAll()
+                        }
+                    } else if (didMutate) {
+                        val shouldShowAutoKf = when (mode) {
+                            CanvasGestureMode.CAMERA_PAN_ZOOM,
+                            CanvasGestureMode.CAMERA_ORBIT_3D -> proj.cameraKeyframes.isNotEmpty()
+                            CanvasGestureMode.DRAG_CLIP,
+                            CanvasGestureMode.SCALE_CORNER,
+                            CanvasGestureMode.ROTATE_HANDLE,
+                            CanvasGestureMode.MULTI_CLIP_TRANSFORM -> selClip?.keyframes?.isNotEmpty() == true
+                            else -> false
+                        }
+                        if (shouldShowAutoKf) {
+                            latestOnAutoKeyframeFeedback(t)
+                        }
+                    }
+                } finally {
+                    if (gestureBegun) {
+                        latestOnCommitGestureEdit()
+                    }
+                    hudState = GestureHudState()
                 }
             }
+        }
+    }
 
-            // Preview-only Selection Overlay, Snap Guidelines, Live HUD & Feedback Toast
-            CanvasSelectionOverlay(
-                project = project,
-                selectedClip = if (isSketchingNow) null else selectedClip,
-                isCameraSelected = isCameraSelected,
-                timeState = timeState,
-                latexCache = latexCache,
-                expressionCache = expressionCache,
-                nearClipPadPx = nearClipPadPx,
-                hudState = hudState,
-                feedbackPillText = feedbackPillText,
-                rotationHandleOffsetPx = rotHandleOffsetPx
-            )
-
-            // Empty-state beginner guidance
-            if (project.clips.isEmpty()) {
-                Text(
-                    text = "Your canvas is ready — tap any tile on the right to add a Graph, Equation, or Grid.",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 24.dp)
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(shape)
+            .border(canvasBorder, shape)
+            .background(Color(canvasBackgroundHex))
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(canvasGestureModifier)
+        ) {
+            drawIntoCanvas { canvas ->
+                renderer.renderFrame(
+                    canvas = canvas.nativeCanvas,
+                    width = size.width.toInt(),
+                    height = size.height.toInt(),
+                    project = project,
+                    timeSec = timeState.value,
+                    backgroundColorHex = canvasBackgroundHex,
+                    surface3DDetailCap = preview3DDetailCap,
+                    draftClipId = if (isSketchingNow) selectedClip?.id else null,
+                    draftStroke = if (isSketchingNow) activeDraftStroke else null
                 )
             }
+        }
+
+        CanvasSelectionOverlay(
+            project = project,
+            selectedClip = if (isSketchingNow) null else selectedClip,
+            isCameraSelected = isCameraSelected,
+            timeState = timeState,
+            latexCache = latexCache,
+            expressionCache = expressionCache,
+            nearClipPadPx = nearClipPadPx,
+            hudState = hudState,
+            feedbackPillText = feedbackPillText,
+            rotationHandleOffsetPx = rotHandleOffsetPx
+        )
+
+        if (project.clips.isEmpty()) {
+            Text(
+                text = "Your canvas is ready — tap Add below to create a Graph, Equation, or Grid.",
+                color = cs.onSurfaceVariant,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+            )
         }
     }
 }
@@ -1961,11 +2147,12 @@ private fun DrawModeToolbar(
     onUndoStroke: () -> Unit,
     onDoneDrawing: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(50),
-        color = CardSurface,
+        shape = CircleShape,
+        color = cs.studioSurfaceHigh,
         border = BorderStroke(0.5.dp, MathPalette.Blue.copy(alpha = 0.6f)),
-        modifier = Modifier.height(36.dp)
+        modifier = Modifier.height(38.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1989,7 +2176,7 @@ private fun DrawModeToolbar(
                     Icon(
                         imageVector = icon,
                         contentDescription = label,
-                        tint = if (selected) MathPalette.Blue else TextSecondary,
+                        tint = if (selected) MathPalette.Blue else cs.onSurfaceVariant,
                         modifier = Modifier.size(17.dp)
                     )
                 }
@@ -2002,23 +2189,23 @@ private fun DrawModeToolbar(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Undo,
                     contentDescription = "Undo Stroke",
-                    tint = if (canUndoStroke) TextPrimary else TextMuted,
+                    tint = if (canUndoStroke) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.4f),
                     modifier = Modifier.size(17.dp)
                 )
             }
             Spacer(Modifier.width(4.dp))
             Button(
                 onClick = onDoneDrawing,
-                shape = RoundedCornerShape(50),
+                shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentPrimary,
-                    contentColor = AccentPrimaryOnDark
+                    containerColor = cs.primary,
+                    contentColor = cs.onPrimary
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                modifier = Modifier.height(26.dp)
+                modifier = Modifier.height(28.dp)
             ) {
                 Text(
-                    text = "✓ Done Drawing",
+                    text = "✓ Done",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
@@ -2029,7 +2216,7 @@ private fun DrawModeToolbar(
 }
 
 // =============================================================================
-// Dedicated Stage Transport Strip (36.dp Floating Pill Dock below 16:9 Canvas)
+// ZONE 3: Stage Transport & Mode Bar (Centered M3 Tonal Pill)
 // =============================================================================
 @Composable
 private fun StageTransportStrip(
@@ -2043,6 +2230,7 @@ private fun StageTransportStrip(
     recordingAmplitude: Float,
     onResetToStart: () -> Unit,
     onTogglePlay: () -> Unit,
+    onSet3DMode: (Boolean) -> Unit,
     onToggleQuickKeyframe: () -> Unit,
     onPrevKeyframe: () -> Unit,
     onNextKeyframe: () -> Unit,
@@ -2050,6 +2238,7 @@ private fun StageTransportStrip(
     onEnterFullscreen: () -> Unit,
     onStopVoiceover: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     AnimatedContent(
         targetState = isRecordingVoiceover,
         transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
@@ -2067,12 +2256,12 @@ private fun StageTransportStrip(
                 label = "dotAlpha"
             )
             Surface(
-                shape = RoundedCornerShape(50),
-                color = Color(0xFF281216),
+                shape = CircleShape,
+                color = cs.errorContainer.copy(alpha = 0.85f),
                 border = BorderStroke(0.5.dp, MathPalette.Red.copy(alpha = 0.65f)),
                 modifier = Modifier
-                    .height(36.dp)
-                    .widthIn(min = 260.dp, max = 420.dp)
+                    .height(38.dp)
+                    .fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp),
@@ -2088,7 +2277,7 @@ private fun StageTransportStrip(
                     )
                     Text(
                         text = "REC ${formatTimecode(recordingElapsedSec)}",
-                        color = TextPrimary,
+                        color = cs.onErrorContainer,
                         style = TextStyle(
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
@@ -2097,7 +2286,6 @@ private fun StageTransportStrip(
                         )
                     )
 
-                    // Live amplitude visualizer bars
                     Canvas(
                         modifier = Modifier
                             .weight(1f)
@@ -2115,7 +2303,7 @@ private fun StageTransportStrip(
                             drawRoundRect(
                                 color = AudioTeal,
                                 topLeft = Offset(x, cy - h * 0.5f),
-                                size = androidx.compose.ui.geometry.Size(barW, h),
+                                size = Size(barW, h),
                                 cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f)
                             )
                         }
@@ -2123,7 +2311,7 @@ private fun StageTransportStrip(
 
                     Surface(
                         onClick = onStopVoiceover,
-                        shape = RoundedCornerShape(50),
+                        shape = CircleShape,
                         color = MathPalette.Red,
                         modifier = Modifier.height(26.dp)
                     ) {
@@ -2152,10 +2340,10 @@ private fun StageTransportStrip(
             val showKeyframeControls = selectedClip != null || isCameraSelected
 
             Surface(
-                shape = RoundedCornerShape(50),
-                color = CardSurface,
-                border = BorderStroke(0.5.dp, SubtleDivider),
-                modifier = Modifier.height(36.dp)
+                shape = CircleShape,
+                color = cs.studioSurfaceHigh,
+                border = BorderStroke(0.5.dp, cs.outlineVariant),
+                modifier = Modifier.height(38.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -2167,7 +2355,7 @@ private fun StageTransportStrip(
                     // Reset to 0s
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onResetToStart),
                         contentAlignment = Alignment.Center
@@ -2175,32 +2363,41 @@ private fun StageTransportStrip(
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
                             contentDescription = "Reset to 0s",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(17.dp)
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
-                    // Highlighted Circular Play / Pause
+                    // Circular Play / Pause
                     Surface(
                         onClick = onTogglePlay,
                         shape = CircleShape,
-                        color = AccentPrimary,
-                        modifier = Modifier.size(28.dp)
+                        color = cs.primaryContainer,
+                        modifier = Modifier.size(30.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = AccentPrimaryOnDark,
-                                modifier = Modifier.size(18.dp)
+                                tint = cs.onPrimaryContainer,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
 
-                    // Tabular Monospace Timecode (isolated so only this Text recomposes during playback)
+                    // Tabular Monospace Timecode
                     TimecodeText(timeState = timeState, durationSec = project.durationSec)
 
-                    // One-Tap Keyframe Controls (when clip or camera selected)
+                    // Compact 2D | 3D Toggle
+                    StudioSegmentedToggle(
+                        options = remember { listOf(false to "2D", true to "3D") },
+                        selected = project.is3DMode,
+                        onSelect = onSet3DMode,
+                        height = 28.dp,
+                        modifier = Modifier.width(76.dp)
+                    )
+
+                    // One-Tap Keyframe Controls
                     if (showKeyframeControls) {
                         KeyframePillGroup(
                             timeState = timeState,
@@ -2213,7 +2410,7 @@ private fun StageTransportStrip(
                         )
                     }
 
-                    // Reset View (only visible when camera is panned/zoomed/orbited away from default)
+                    // Camera Reset Badge
                     CameraResetBadge(
                         project = project,
                         timeState = timeState,
@@ -2222,14 +2419,14 @@ private fun StageTransportStrip(
 
                     VerticalDivider(
                         thickness = 0.5.dp,
-                        color = SubtleDivider,
+                        color = cs.outlineVariant,
                         modifier = Modifier.height(18.dp)
                     )
 
                     // Fullscreen Preview icon
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onEnterFullscreen),
                         contentAlignment = Alignment.Center
@@ -2237,8 +2434,8 @@ private fun StageTransportStrip(
                         Icon(
                             imageVector = Icons.Rounded.Fullscreen,
                             contentDescription = "Fullscreen Preview",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(17.dp)
+                            tint = cs.onSurface,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -2252,9 +2449,10 @@ private fun TimecodeText(
     timeState: State<Float>,
     durationSec: Float
 ) {
+    val cs = MaterialTheme.colorScheme
     Text(
         text = "${formatTimecode(timeState.value)} / ${formatTimecode(durationSec)}",
-        color = TextPrimary,
+        color = cs.onSurface,
         style = TextStyle(
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
@@ -2262,7 +2460,7 @@ private fun TimecodeText(
             fontFeatureSettings = "tnum"
         ),
         maxLines = 1,
-        modifier = Modifier.padding(horizontal = 4.dp)
+        modifier = Modifier.padding(horizontal = 2.dp)
     )
 }
 
@@ -2276,6 +2474,7 @@ private fun KeyframePillGroup(
     onPrevKeyframe: () -> Unit,
     onNextKeyframe: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val hasKeyframeAtPlayhead by remember(selectedClip, isCameraSelected, cameraKeyframes) {
         derivedStateOf {
             val t = timeState.value
@@ -2301,7 +2500,7 @@ private fun KeyframePillGroup(
 
     VerticalDivider(
         thickness = 0.5.dp,
-        color = SubtleDivider,
+        color = cs.outlineVariant,
         modifier = Modifier.height(18.dp)
     )
 
@@ -2316,7 +2515,7 @@ private fun KeyframePillGroup(
             Icon(
                 imageVector = Icons.Rounded.ChevronLeft,
                 contentDescription = "Previous Keyframe",
-                tint = TextPrimary,
+                tint = cs.onSurface,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -2324,13 +2523,13 @@ private fun KeyframePillGroup(
 
     Surface(
         onClick = onToggleQuickKeyframe,
-        shape = RoundedCornerShape(50),
-        color = if (hasKeyframeAtPlayhead) AccentGold else CardSurfaceActive,
+        shape = CircleShape,
+        color = if (hasKeyframeAtPlayhead) AccentGold else cs.studioSurface,
         border = BorderStroke(
             0.5.dp,
-            if (hasKeyframeAtPlayhead) AccentGold else SubtleDivider
+            if (hasKeyframeAtPlayhead) AccentGold else cs.outlineVariant
         ),
-        modifier = Modifier.height(24.dp)
+        modifier = Modifier.height(26.dp)
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 9.dp),
@@ -2338,7 +2537,7 @@ private fun KeyframePillGroup(
         ) {
             Text(
                 text = "◆ Key",
-                color = if (hasKeyframeAtPlayhead) Color(0xFF1A1400) else TextPrimary,
+                color = if (hasKeyframeAtPlayhead) Color(0xFF1A1400) else cs.onSurface,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1
@@ -2357,7 +2556,7 @@ private fun KeyframePillGroup(
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = "Next Keyframe",
-                tint = TextPrimary,
+                tint = cs.onSurface,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -2370,6 +2569,7 @@ private fun CameraResetBadge(
     timeState: State<Float>,
     onResetCameraView: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val isCameraModified by remember(project) {
         derivedStateOf {
             val evaluatedCamera = KeyframeEvaluator.evaluateCamera(
@@ -2398,7 +2598,7 @@ private fun CameraResetBadge(
     if (isCameraModified) {
         VerticalDivider(
             thickness = 0.5.dp,
-            color = SubtleDivider,
+            color = cs.outlineVariant,
             modifier = Modifier.height(18.dp)
         )
 
@@ -2406,18 +2606,137 @@ private fun CameraResetBadge(
             modifier = Modifier
                 .size(26.dp)
                 .clip(CircleShape)
-                .background(AccentPrimary.copy(alpha = 0.14f))
+                .background(cs.primaryContainer)
                 .clickable(onClick = onResetCameraView),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Rounded.CenterFocusStrong,
                 contentDescription = "Reset Camera View",
-                tint = AccentPrimary,
+                tint = cs.onPrimaryContainer,
                 modifier = Modifier.size(15.dp)
             )
         }
     }
+}
+
+// =============================================================================
+// ZONE 4: Docked Inspector Scaffold (Mini Scrubber + "Timeline" Pill + Sheet)
+// =============================================================================
+@Composable
+private fun DockedInspectorScaffold(
+    timeState: State<Float>,
+    durationSec: Float,
+    onSeek: (Float) -> Unit,
+    onShowTimeline: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val maxDur = durationSec.coerceAtLeast(0.1f)
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                onClick = onShowTimeline,
+                shape = CircleShape,
+                color = cs.studioSurfaceHigh,
+                border = BorderStroke(0.5.dp, cs.outlineVariant),
+                modifier = Modifier.height(26.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ViewAgenda,
+                        contentDescription = "Show Timeline",
+                        tint = cs.primary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Timeline",
+                        color = cs.onSurface,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            MiniTimeScrubBar(
+                timeState = timeState,
+                maxDur = maxDur,
+                onSeek = onSeek,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun MiniTimeScrubBar(
+    timeState: State<Float>,
+    maxDur: Float,
+    onSeek: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val t = timeState.value
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Slider(
+            value = t.coerceIn(0f, maxDur),
+            onValueChange = onSeek,
+            valueRange = 0f..maxDur,
+            colors = SliderDefaults.colors(
+                thumbColor = cs.primary,
+                activeTrackColor = cs.primary,
+                inactiveTrackColor = cs.studioSurfaceHigh
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .height(24.dp)
+        )
+
+        Text(
+            text = "${String.format(Locale.US, "%.1f", t)}s",
+            color = cs.onSurfaceVariant,
+            style = TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum"
+            ),
+            maxLines = 1
+        )
+    }
+}
+
+// =============================================================================
+// TASK 4: Fullscreen Preview Mode (Transient System Bars + Pure Black Stage)
+// =============================================================================
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @SuppressLint("UnusedBoxWithConstraintsScope")
@@ -2433,6 +2752,21 @@ private fun FullscreenPreviewStage(
     onSeek: (Float) -> Unit,
     onExitFullscreen: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
+    val view = LocalView.current
+    val context = LocalContext.current
+
+    DisposableEffect(view, context) {
+        val window = context.findActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     var showOverlay by remember { mutableStateOf(true) }
     var interactionToken by remember { mutableIntStateOf(0) }
 
@@ -2446,8 +2780,7 @@ private fun FullscreenPreviewStage(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(StudioBlack)
-            .displayCutoutPadding()
+            .background(Color.Black)
             .pointerInput(Unit) {
                 detectTapGestures {
                     showOverlay = !showOverlay
@@ -2490,20 +2823,21 @@ private fun FullscreenPreviewStage(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             val maxDur = project.durationSec.coerceAtLeast(0.1f)
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = PanelSurface.copy(alpha = 0.85f),
-                border = BorderStroke(0.5.dp, SubtleDivider)
+                shape = CircleShape,
+                color = cs.studioSurfaceHigh.copy(alpha = 0.90f),
+                border = BorderStroke(0.5.dp, cs.outlineVariant)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
                         onClick = {
@@ -2511,14 +2845,14 @@ private fun FullscreenPreviewStage(
                             onTogglePlay()
                         },
                         shape = CircleShape,
-                        color = AccentPrimary,
+                        color = cs.primary,
                         modifier = Modifier.size(34.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = AccentPrimaryOnDark,
+                                tint = cs.onPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -2539,7 +2873,7 @@ private fun FullscreenPreviewStage(
                         icon = Icons.Rounded.FullscreenExit,
                         contentDescription = "Exit Fullscreen",
                         onClick = onExitFullscreen,
-                        size = 32.dp,
+                        size = 34.dp,
                         iconSize = 18.dp
                     )
                 }
@@ -2556,20 +2890,21 @@ private fun FullscreenTimeBar(
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cs = MaterialTheme.colorScheme
     val t = timeState.value
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Slider(
             value = t.coerceIn(0f, maxDur),
             onValueChange = onSeek,
             valueRange = 0f..maxDur,
             colors = SliderDefaults.colors(
-                thumbColor = AccentPrimary,
-                activeTrackColor = AccentPrimary,
-                inactiveTrackColor = CardSurfaceActive
+                thumbColor = cs.primary,
+                activeTrackColor = cs.primary,
+                inactiveTrackColor = cs.surfaceContainerHighest
             ),
             modifier = Modifier
                 .weight(1f)
@@ -2578,13 +2913,14 @@ private fun FullscreenTimeBar(
 
         Text(
             text = "${formatTimecode(t)} / ${formatTimecode(durationSec)}",
-            color = TextPrimary,
+            color = cs.onSurface,
             style = TextStyle(
                 fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Medium,
                 fontFeatureSettings = "tnum"
-            )
+            ),
+            maxLines = 1
         )
     }
 }
@@ -2620,203 +2956,278 @@ private fun formatTimecode(sec: Float): String {
 }
 
 // =============================================================================
-// Right Context Panel (Idle): Categorized Tool Deck ("Add to Scene")
+// Portrait Bottom Tool Dock (5 M3 Icon+Label Actions) & Modal BottomSheets
 // =============================================================================
-private sealed interface DeckItem {
-    val label: String
-    val icon: ImageVector
-    val accent: Color
-
-    data class ClipItem(
-        val type: ClipAddType,
-        override val label: String,
-        override val icon: ImageVector,
-        override val accent: Color
-    ) : DeckItem
-
-    data class ParamItem(
-        override val label: String = "Slider (a, k, θ)",
-        override val icon: ImageVector = Icons.Rounded.Tune,
-        override val accent: Color = AccentGold
-    ) : DeckItem
-
-    data class CameraItem(
-        override val label: String = "2D Camera",
-        override val icon: ImageVector = Icons.Rounded.Videocam,
-        override val accent: Color = AccentPrimary
-    ) : DeckItem
-
-    data class ImportAudioItem(
-        override val label: String = "Import Audio",
-        override val icon: ImageVector = Icons.Rounded.MusicNote,
-        override val accent: Color = AudioTeal
-    ) : DeckItem
-
-    data class VoiceoverItem(
-        override val label: String = "Voiceover",
-        override val icon: ImageVector = Icons.Rounded.Mic,
-        override val accent: Color = MathPalette.Red
-    ) : DeckItem
+@Composable
+private fun PortraitBottomToolDock(
+    parameterCount: Int,
+    isRecordingVoiceover: Boolean,
+    onAddClick: () -> Unit,
+    onSlidersClick: () -> Unit,
+    onAudioClick: () -> Unit,
+    onCameraClick: () -> Unit,
+    onAiClick: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        color = cs.studioSurface,
+        border = BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(68.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DockActionButton(
+                label = "Add",
+                icon = Icons.Rounded.AddCircleOutline,
+                tint = cs.onPrimaryContainer,
+                containerColor = cs.primaryContainer,
+                onClick = onAddClick,
+                modifier = Modifier.weight(1f)
+            )
+            DockActionButton(
+                label = if (parameterCount > 0) "Sliders ($parameterCount)" else "Sliders",
+                icon = Icons.Rounded.Tune,
+                tint = AccentGold,
+                containerColor = AccentGold.copy(alpha = 0.14f),
+                onClick = onSlidersClick,
+                modifier = Modifier.weight(1f)
+            )
+            DockActionButton(
+                label = if (isRecordingVoiceover) "Stop Mic" else "Audio",
+                icon = if (isRecordingVoiceover) Icons.Rounded.Stop else Icons.Rounded.MusicNote,
+                tint = if (isRecordingVoiceover) MathPalette.Red else AudioTeal,
+                containerColor = (if (isRecordingVoiceover) MathPalette.Red else AudioTeal).copy(alpha = 0.15f),
+                onClick = onAudioClick,
+                modifier = Modifier.weight(1f)
+            )
+            DockActionButton(
+                label = "Camera",
+                icon = Icons.Rounded.Videocam,
+                tint = cs.primary,
+                containerColor = cs.studioSurfaceHigh,
+                onClick = onCameraClick,
+                modifier = Modifier.weight(1f)
+            )
+            DockActionButton(
+                label = "AI",
+                icon = Icons.Rounded.AutoAwesome,
+                tint = cs.onSecondaryContainer,
+                containerColor = cs.secondaryContainer,
+                onClick = onAiClick,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
 }
 
 @Composable
-private fun ToolDeckPanel(
-    is3DMode: Boolean,
-    onAddClip: (ClipAddType) -> Unit,
-    onAddParameter: () -> Unit,
-    onSelectCamera: () -> Unit,
-    onImportAudio: () -> Unit,
-    onToggleVoiceover: () -> Unit
+private fun DockActionButton(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    containerColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(containerColor),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = label,
+            color = cs.onSurface,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private data class AddSheetTile(
+    val type: ClipAddType,
+    val label: String,
+    val icon: ImageVector,
+    val accent: Color
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddObjectBottomSheet(
+    onDismiss: () -> Unit,
+    onAddClip: (ClipAddType) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
     val visualItems = remember {
         listOf(
-            DeckItem.ClipItem(ClipAddType.GRID, "Graph Paper", Icons.Rounded.GridOn, MathPalette.Blue),
-            DeckItem.ClipItem(ClipAddType.GRAPH, "Curve f(x)", Icons.AutoMirrored.Rounded.ShowChart, MathPalette.Green),
-            DeckItem.ClipItem(ClipAddType.SURFACE_3D, "3D Surface", Icons.Rounded.ViewInAr, MathPalette.Blue),
-            DeckItem.ClipItem(ClipAddType.LATEX, "Equation", Icons.Rounded.Functions, MathPalette.Yellow),
-            DeckItem.ClipItem(ClipAddType.TEXT, "Text", Icons.Rounded.Title, MathPalette.White),
-            DeckItem.ClipItem(ClipAddType.VECTOR, "Vector", Icons.Rounded.NorthEast, MathPalette.Red),
-            DeckItem.ClipItem(ClipAddType.SHAPE, "Shape", Icons.Rounded.Category, MathPalette.Purple),
-            DeckItem.ClipItem(ClipAddType.TANGENT, "Tangent", Icons.Rounded.Timeline, MathPalette.Yellow),
-            DeckItem.ClipItem(ClipAddType.INTEGRAL, "Integral Area", Icons.Rounded.Layers, MathPalette.Teal),
-            DeckItem.ClipItem(ClipAddType.SMART_CONNECTOR, "Connector", Icons.Rounded.Link, MathPalette.Blue),
-            DeckItem.ClipItem(ClipAddType.PARAMETRIC, "Parametric", Icons.Rounded.Gesture, MathPalette.Teal),
-            DeckItem.ClipItem(ClipAddType.ANGLE_ARC, "Angle Arc", Icons.Rounded.Architecture, MathPalette.Yellow),
-            DeckItem.ClipItem(ClipAddType.NUMBER_LINE, "Number Line", Icons.Rounded.Straighten, MathPalette.Blue),
-            DeckItem.ClipItem(ClipAddType.MATRIX_TABLE, "Matrix / Table", Icons.Rounded.TableChart, MathPalette.Teal),
-            DeckItem.ClipItem(ClipAddType.FREEHAND_DRAWING, "Sketch / Chalk", Icons.Rounded.Brush, MathPalette.Yellow),
-            DeckItem.ClipItem(ClipAddType.SOLID_3D, "3D Shape", Icons.Rounded.ViewInAr, MathPalette.Blue)
+            AddSheetTile(ClipAddType.GRID, "Graph Paper", Icons.Rounded.GridOn, MathPalette.Blue),
+            AddSheetTile(ClipAddType.GRAPH, "Curve f(x)", Icons.AutoMirrored.Rounded.ShowChart, MathPalette.Green),
+            AddSheetTile(ClipAddType.SURFACE_3D, "3D Surface", Icons.Rounded.ViewInAr, MathPalette.Blue),
+            AddSheetTile(ClipAddType.LATEX, "Equation", Icons.Rounded.Functions, MathPalette.Yellow),
+            AddSheetTile(ClipAddType.TEXT, "Text", Icons.Rounded.Title, MathPalette.White),
+            AddSheetTile(ClipAddType.VECTOR, "Vector", Icons.Rounded.NorthEast, MathPalette.Red),
+            AddSheetTile(ClipAddType.SHAPE, "Shape", Icons.Rounded.Category, MathPalette.Purple),
+            AddSheetTile(ClipAddType.TANGENT, "Tangent", Icons.Rounded.Timeline, MathPalette.Yellow),
+            AddSheetTile(ClipAddType.INTEGRAL, "Integral Area", Icons.Rounded.Layers, MathPalette.Teal),
+            AddSheetTile(ClipAddType.SMART_CONNECTOR, "Connector", Icons.Rounded.Link, MathPalette.Blue),
+            AddSheetTile(ClipAddType.PARAMETRIC, "Parametric", Icons.Rounded.Gesture, MathPalette.Teal),
+            AddSheetTile(ClipAddType.ANGLE_ARC, "Angle Arc", Icons.Rounded.Architecture, MathPalette.Yellow),
+            AddSheetTile(ClipAddType.NUMBER_LINE, "Number Line", Icons.Rounded.Straighten, MathPalette.Blue),
+            AddSheetTile(ClipAddType.MATRIX_TABLE, "Matrix / Table", Icons.Rounded.TableChart, MathPalette.Teal),
+            AddSheetTile(ClipAddType.FREEHAND_DRAWING, "Sketch / Chalk", Icons.Rounded.Brush, MathPalette.Yellow),
+            AddSheetTile(ClipAddType.SOLID_3D, "3D Shape", Icons.Rounded.ViewInAr, MathPalette.Blue)
         )
     }
 
     val physicsSimItems = remember {
         listOf(
-            DeckItem.ClipItem(ClipAddType.DYNAMICAL_SYSTEM, "Chaos / ODE", Icons.Rounded.AllInclusive, MathPalette.Red),
-            DeckItem.ClipItem(ClipAddType.VECTOR_FIELD, "Vector Field", Icons.Rounded.Air, MathPalette.Teal),
-            DeckItem.ClipItem(ClipAddType.WAVE_INTERFERENCE, "Double-Slit", Icons.Rounded.Waves, MathPalette.Blue)
+            AddSheetTile(ClipAddType.DYNAMICAL_SYSTEM, "Chaos / ODE", Icons.Rounded.AllInclusive, MathPalette.Red),
+            AddSheetTile(ClipAddType.VECTOR_FIELD, "Vector Field", Icons.Rounded.Air, MathPalette.Teal),
+            AddSheetTile(ClipAddType.WAVE_INTERFERENCE, "Double-Slit", Icons.Rounded.Waves, MathPalette.Blue)
         )
     }
 
-    val motionAndSoundItems = remember(is3DMode) {
-        listOf(
-            DeckItem.ParamItem(),
-            DeckItem.CameraItem(label = if (is3DMode) "3D Camera" else "2D Camera"),
-            DeckItem.ImportAudioItem(),
-            DeckItem.VoiceoverItem()
-        )
-    }
+    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val maxBodyHeight = (LocalConfiguration.current.screenHeightDp.dp - statusBarTopDp - 88.dp).coerceAtLeast(240.dp)
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PanelSurface)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = cs.studioSurface,
+        contentColor = cs.onSurface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom) }
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp)
-                .background(StudioSurface)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Add to Scene",
-                color = TextPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Tap a tile",
-                color = TextMuted,
-                fontSize = 10.sp
-            )
-        }
-
-        StudioHairlineDivider()
-
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .heightIn(max = maxBodyHeight)
                 .verticalScroll(rememberScrollState())
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Add to Scene",
+                    color = cs.onSurface,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Tap any tile to insert at the playhead",
+                    color = cs.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+
             Text(
                 text = "Math Visuals",
-                color = TextSecondary,
-                fontSize = 10.sp,
+                color = cs.primary,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold
             )
 
-            DeckGridSection(
-                items = visualItems,
-                onItemClick = { item ->
-                    if (item is DeckItem.ClipItem) onAddClip(item.type)
-                }
-            )
+            ThreeColumnAddGrid(items = visualItems, onItemClick = { onAddClip(it.type) })
 
             Text(
                 text = "Physics & Simulations",
-                color = TextSecondary,
-                fontSize = 10.sp,
+                color = cs.primary,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 2.dp)
+                modifier = Modifier.padding(top = 4.dp)
             )
 
-            DeckGridSection(
-                items = physicsSimItems,
-                onItemClick = { item ->
-                    if (item is DeckItem.ClipItem) onAddClip(item.type)
-                }
-            )
-
-            Text(
-                text = "Motion & Sound",
-                color = TextSecondary,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 2.dp)
-            )
-
-            DeckGridSection(
-                items = motionAndSoundItems,
-                onItemClick = { item ->
-                    when (item) {
-                        is DeckItem.ParamItem -> onAddParameter()
-                        is DeckItem.CameraItem -> onSelectCamera()
-                        is DeckItem.ImportAudioItem -> onImportAudio()
-                        is DeckItem.VoiceoverItem -> onToggleVoiceover()
-                        else -> Unit
-                    }
-                }
-            )
+            ThreeColumnAddGrid(items = physicsSimItems, onItemClick = { onAddClip(it.type) })
         }
     }
 }
 
 @Composable
-private fun DeckGridSection(
-    items: List<DeckItem>,
-    onItemClick: (DeckItem) -> Unit
+private fun ThreeColumnAddGrid(
+    items: List<AddSheetTile>,
+    onItemClick: (AddSheetTile) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items.chunked(2).forEach { rowItems ->
+        items.chunked(3).forEach { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 rowItems.forEach { item ->
-                    ToolDeckTile(
-                        item = item,
+                    Surface(
                         onClick = { onItemClick(item) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = cs.studioSurfaceHigh,
+                        border = BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.7f)),
                         modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(item.accent.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.label,
+                                    tint = item.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = item.label,
+                                color = cs.onSurface,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 }
-                if (rowItems.size == 1) {
+                repeat(3 - rowItems.size) {
                     Spacer(Modifier.weight(1f))
                 }
             }
@@ -2824,71 +3235,338 @@ private fun DeckGridSection(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ToolDeckTile(
-    item: DeckItem,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun SlidersBottomSheet(
+    parameters: List<MathParameter>,
+    timeState: State<Float>,
+    onDismiss: () -> Unit,
+    onSelectParameter: (String) -> Unit,
+    onCreateNew: () -> Unit
 ) {
-    StudioCard(
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-        modifier = modifier
+    val cs = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val maxBodyHeight = (LocalConfiguration.current.screenHeightDp.dp - statusBarTopDp - 88.dp).coerceAtLeast(240.dp)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = cs.studioSurface,
+        contentColor = cs.onSurface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom) }
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxBodyHeight)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(item.accent.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = item.icon,
-                    contentDescription = item.label,
-                    tint = item.accent,
-                    modifier = Modifier.size(16.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ValueTracker Sliders",
+                        color = cs.onSurface,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Tap a slider to animate its value & bounds",
+                        color = cs.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+                Button(
+                    onClick = onCreateNew,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = cs.primary,
+                        contentColor = cs.onPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("New Slider", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            parameters.forEach { param ->
+                val liveVal = ParameterEngine.evaluateParameter(param, timeState.value)
+                Surface(
+                    onClick = { onSelectParameter(param.id) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = cs.studioSurfaceHigh,
+                    border = BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(AccentGold.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = param.name,
+                                color = AccentGold,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${param.name} = ${String.format(Locale.US, "%.2f", liveVal)}",
+                                color = cs.onSurface,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Range [${formatHud1(param.minValue)} .. ${formatHud1(param.maxValue)}] • ${param.keyframes.size} keys",
+                                color = cs.onSurfaceVariant,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Edit Slider",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AudioBottomSheet(
+    audioClips: List<AudioClip>,
+    onDismiss: () -> Unit,
+    onImportAudio: () -> Unit,
+    onStartVoiceover: () -> Unit,
+    onSelectAudioClip: (String) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val maxBodyHeight = (LocalConfiguration.current.screenHeightDp.dp - statusBarTopDp - 88.dp).coerceAtLeast(240.dp)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = cs.studioSurface,
+        contentColor = cs.onSurface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxBodyHeight)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Audio & Voiceover",
+                    color = cs.onSurface,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Add background music or live narration to the timeline",
+                    color = cs.onSurfaceVariant,
+                    fontSize = 12.sp
                 )
             }
-            Text(
-                text = item.label,
-                color = TextPrimary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    onClick = onImportAudio,
+                    shape = RoundedCornerShape(16.dp),
+                    color = cs.studioSurfaceHigh,
+                    border = BorderStroke(0.5.dp, AudioTeal.copy(alpha = 0.55f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(AudioTeal.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = "Import Audio File",
+                                tint = AudioTeal,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Text(
+                            text = "Import Audio",
+                            color = cs.onSurface,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "MP3, WAV, M4A",
+                            color = cs.onSurfaceVariant,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onStartVoiceover,
+                    shape = RoundedCornerShape(16.dp),
+                    color = cs.studioSurfaceHigh,
+                    border = BorderStroke(0.5.dp, MathPalette.Red.copy(alpha = 0.55f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MathPalette.Red.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "Record Voiceover",
+                                tint = MathPalette.Red,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Text(
+                            text = "Record Voiceover",
+                            color = cs.onSurface,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Live mic narration",
+                            color = cs.onSurfaceVariant,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+
+            if (audioClips.isNotEmpty()) {
+                Text(
+                    text = "Track Clips",
+                    color = cs.primary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                audioClips.forEach { clip ->
+                    Surface(
+                        onClick = { onSelectAudioClip(clip.id) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.studioSurfaceHigh,
+                        border = BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = AudioTeal,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = clip.name,
+                                    color = cs.onSurface,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${formatHud1(clip.startTimeSec)}s • ${formatHud1(clip.durationSec)}s",
+                                    color = cs.onSurfaceVariant,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = "Inspect Audio",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 // =============================================================================
-// BAND 3 Toolbar: Timeline Toolbar (34.dp, PanelSurface)
+// Timeline Utility & Contextual Selection Action Strip (36.dp)
 // =============================================================================
 @Composable
 private fun TimelineActionStrip(
     dpPerSecond: Float,
     snapEnabled: Boolean,
-    isTimelineExpanded: Boolean,
     selectedClip: MathClip?,
     selectedAudioClip: AudioClip?,
     timeState: State<Float>,
     onZoomChange: (Float) -> Unit,
     onToggleSnap: () -> Unit,
-    onToggleExpandTimeline: () -> Unit,
-    onImportAudio: () -> Unit,
-    onToggleVoiceover: () -> Unit,
+    onOpenInspector: () -> Unit,
     onSplit: () -> Unit,
     onTrimLeft: () -> Unit,
     onTrimRight: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val zoomPct = (dpPerSecond / DEFAULT_DP_PER_SEC * 100f).roundToInt()
     val hasAnySelection = selectedClip != null || selectedAudioClip != null
 
@@ -2896,12 +3574,12 @@ private fun TimelineActionStrip(
         modifier = Modifier
             .fillMaxWidth()
             .height(ACTION_STRIP_HEIGHT)
-            .background(PanelSurface)
+            .background(cs.studioSurface)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Left: Timeline Zoom (-, +), Snap pill, Expand/Collapse Timeline, quick Audio/Mic
+        // Left: Timeline Zoom (-, %, +) + Snap pill
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -2909,15 +3587,15 @@ private fun TimelineActionStrip(
             Surface(
                 onClick = { onZoomChange(dpPerSecond * 0.82f) },
                 shape = RoundedCornerShape(8.dp),
-                color = CardSurface,
-                border = BorderStroke(0.5.dp, SubtleDivider),
+                color = cs.studioSurfaceHigh,
+                border = BorderStroke(0.5.dp, cs.outlineVariant),
                 modifier = Modifier.size(24.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.Remove,
                         contentDescription = "Zoom Out Timeline",
-                        tint = TextPrimary,
+                        tint = cs.onSurface,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -2925,7 +3603,7 @@ private fun TimelineActionStrip(
 
             Text(
                 text = "$zoomPct%",
-                color = TextSecondary,
+                color = cs.onSurfaceVariant,
                 style = TextStyle(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
@@ -2939,15 +3617,15 @@ private fun TimelineActionStrip(
             Surface(
                 onClick = { onZoomChange(dpPerSecond * 1.22f) },
                 shape = RoundedCornerShape(8.dp),
-                color = CardSurface,
-                border = BorderStroke(0.5.dp, SubtleDivider),
+                color = cs.studioSurfaceHigh,
+                border = BorderStroke(0.5.dp, cs.outlineVariant),
                 modifier = Modifier.size(24.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "Zoom In Timeline",
-                        tint = TextPrimary,
+                        tint = cs.onSurface,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -2955,132 +3633,48 @@ private fun TimelineActionStrip(
 
             Surface(
                 onClick = onToggleSnap,
-                shape = RoundedCornerShape(50),
-                color = if (snapEnabled) AccentPrimary.copy(alpha = 0.18f) else CardSurface,
+                shape = CircleShape,
+                color = if (snapEnabled) cs.primaryContainer else cs.studioSurfaceHigh,
                 border = BorderStroke(
                     width = 0.5.dp,
-                    color = if (snapEnabled) AccentPrimary else SubtleDivider
+                    color = if (snapEnabled) cs.primary else cs.outlineVariant
                 ),
                 modifier = Modifier.height(24.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AlignHorizontalCenter,
                         contentDescription = "Toggle Magnetic Snap",
-                        tint = if (snapEnabled) AccentPrimary else TextSecondary,
-                        modifier = Modifier.size(13.dp)
+                        tint = if (snapEnabled) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                        modifier = Modifier.size(12.dp)
                     )
                     Text(
                         text = "Snap",
-                        color = if (snapEnabled) AccentPrimary else TextSecondary,
+                        color = if (snapEnabled) cs.onPrimaryContainer else cs.onSurfaceVariant,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
             }
-
-            Surface(
-                onClick = onToggleExpandTimeline,
-                shape = RoundedCornerShape(8.dp),
-                color = if (isTimelineExpanded) AccentPrimary.copy(alpha = 0.18f) else CardSurface,
-                border = BorderStroke(
-                    0.5.dp,
-                    if (isTimelineExpanded) AccentPrimary else SubtleDivider
-                ),
-                modifier = Modifier.size(24.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isTimelineExpanded) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
-                        contentDescription = if (isTimelineExpanded) "Collapse Timeline" else "Expand Timeline",
-                        tint = if (isTimelineExpanded) AccentPrimary else TextPrimary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-
-            VerticalDivider(
-                thickness = 0.5.dp,
-                color = SubtleDivider,
-                modifier = Modifier
-                    .height(18.dp)
-                    .padding(horizontal = 2.dp)
-            )
-
-            Surface(
-                onClick = onImportAudio,
-                shape = RoundedCornerShape(50),
-                color = CardSurface,
-                border = BorderStroke(0.5.dp, AudioTeal.copy(alpha = 0.5f)),
-                modifier = Modifier.height(24.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = "Import Audio",
-                        tint = AudioTeal,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Text(
-                        text = "Audio",
-                        color = TextPrimary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            Surface(
-                onClick = onToggleVoiceover,
-                shape = RoundedCornerShape(50),
-                color = CardSurface,
-                border = BorderStroke(0.5.dp, MathPalette.Red.copy(alpha = 0.55f)),
-                modifier = Modifier.height(24.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mic,
-                        contentDescription = "Record Voiceover",
-                        tint = MathPalette.Red,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Text(
-                        text = "Mic",
-                        color = TextPrimary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-            }
         }
 
-        Spacer(Modifier.weight(1f))
-
-        // Right: Animated Split / Cut chips when clip/audio selected, else subtle muted hint
+        // Right: Selection actions or subtle hint
         AnimatedContent(
             targetState = hasAnySelection,
             transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
-            label = "timelineActionsVisibility"
+            label = "timelineActionsVisibility",
+            modifier = Modifier.weight(1f)
         ) { selected ->
             if (selected) {
                 SelectionActionsRow(
                     selectedClip = selectedClip,
                     selectedAudioClip = selectedAudioClip,
                     timeState = timeState,
+                    onOpenInspector = onOpenInspector,
                     onSplit = onSplit,
                     onTrimLeft = onTrimLeft,
                     onTrimRight = onTrimRight,
@@ -3088,13 +3682,18 @@ private fun TimelineActionStrip(
                     onDelete = onDelete
                 )
             } else {
-                Text(
-                    text = "Tap a clip to edit • Pinch to zoom",
-                    color = TextMuted,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Text(
+                        text = "Tap clip to select • Pinch to zoom",
+                        color = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -3105,12 +3704,14 @@ private fun SelectionActionsRow(
     selectedClip: MathClip?,
     selectedAudioClip: AudioClip?,
     timeState: State<Float>,
+    onOpenInspector: () -> Unit,
     onSplit: () -> Unit,
     onTrimLeft: () -> Unit,
     onTrimRight: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val actionStates by remember(selectedClip, selectedAudioClip) {
         derivedStateOf {
             val t = timeState.value
@@ -3135,20 +3736,30 @@ private fun SelectionActionsRow(
     val (canSplit, canTrimLeft, canTrimRight) = actionStates
 
     Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End)
     ) {
+        StripActionChip(
+            label = "Edit",
+            icon = Icons.Rounded.Tune,
+            enabled = true,
+            highlighted = true,
+            onClick = onOpenInspector
+        )
+
         StripActionChip(
             label = "Split",
             icon = Icons.Rounded.ContentCut,
             enabled = canSplit,
-            highlighted = canSplit,
+            highlighted = false,
             onClick = onSplit
         )
 
         StripActionChip(
-            label = "⇤ Cut Left",
+            label = "⇤ Cut",
             icon = null,
             enabled = canTrimLeft,
             highlighted = false,
@@ -3156,7 +3767,7 @@ private fun SelectionActionsRow(
         )
 
         StripActionChip(
-            label = "⇥ Cut Right",
+            label = "Cut ⇥",
             icon = null,
             enabled = canTrimRight,
             highlighted = false,
@@ -3166,15 +3777,15 @@ private fun SelectionActionsRow(
         Surface(
             onClick = onDuplicate,
             shape = RoundedCornerShape(8.dp),
-            color = CardSurface,
-            border = BorderStroke(0.5.dp, SubtleDivider),
+            color = cs.studioSurfaceHigh,
+            border = BorderStroke(0.5.dp, cs.outlineVariant),
             modifier = Modifier.size(24.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.ContentCopy,
                     contentDescription = "Duplicate Clip",
-                    tint = TextPrimary,
+                    tint = cs.onSurface,
                     modifier = Modifier.size(13.dp)
                 )
             }
@@ -3183,7 +3794,7 @@ private fun SelectionActionsRow(
         Surface(
             onClick = onDelete,
             shape = RoundedCornerShape(8.dp),
-            color = CardSurface,
+            color = cs.studioSurfaceHigh,
             border = BorderStroke(0.5.dp, MathPalette.Red.copy(alpha = 0.5f)),
             modifier = Modifier.size(24.dp)
         ) {
@@ -3207,26 +3818,27 @@ private fun StripActionChip(
     highlighted: Boolean,
     onClick: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val bgColor = when {
-        highlighted && enabled -> AccentPrimary
-        enabled -> CardSurface
-        else -> CardSurface.copy(alpha = 0.45f)
+        highlighted && enabled -> cs.primary
+        enabled -> cs.studioSurfaceHigh
+        else -> cs.studioSurfaceHigh.copy(alpha = 0.45f)
     }
     val borderColor = when {
-        highlighted && enabled -> AccentPrimary
-        enabled -> SubtleDivider
-        else -> SubtleDivider.copy(alpha = 0.45f)
+        highlighted && enabled -> cs.primary
+        enabled -> cs.outlineVariant
+        else -> cs.outlineVariant.copy(alpha = 0.45f)
     }
     val contentColor = when {
-        highlighted && enabled -> AccentPrimaryOnDark
-        enabled -> TextPrimary
-        else -> TextMuted
+        highlighted && enabled -> cs.onPrimary
+        enabled -> cs.onSurface
+        else -> cs.onSurfaceVariant.copy(alpha = 0.5f)
     }
 
     Surface(
         onClick = { if (enabled) onClick() },
         enabled = enabled,
-        shape = RoundedCornerShape(50),
+        shape = CircleShape,
         color = bgColor,
         border = BorderStroke(0.5.dp, borderColor),
         modifier = Modifier
@@ -3236,7 +3848,7 @@ private fun StripActionChip(
         Row(
             modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             if (icon != null) {
                 Icon(
@@ -3258,7 +3870,7 @@ private fun StripActionChip(
 }
 
 // =============================================================================
-// Bottom Full-Width Multi-Track Timeline (Fixed Left Labels + Zoomable Canvas)
+// Full-Width Multi-Track Timeline (Fixed Left Labels + Pinch-Zoomable Canvas)
 // =============================================================================
 @Composable
 private fun MultiTrackTimeline(
@@ -3285,6 +3897,7 @@ private fun MultiTrackTimeline(
     onMoveAudioClip: (String, Float) -> Unit,
     onTrimAudioClip: (String, Float, Float, Float) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val dpPerSecDp: Dp = dpPerSecond.dp
@@ -3303,30 +3916,29 @@ private fun MultiTrackTimeline(
     val totalTracksHeight = TRACK_HEIGHT * EditorViewModel.MAX_TRACKS
 
     Row(modifier = Modifier.fillMaxSize()) {
-        // Fixed Left Track-Label Column (56.dp, PanelSurface)
+        // Fixed Left Track-Label Column (52.dp)
         Column(
             modifier = Modifier
                 .width(TRACK_LABEL_WIDTH)
                 .fillMaxHeight()
-                .background(PanelSurface)
+                .background(cs.studioSurface)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(RULER_HEIGHT)
-                    .background(StudioSurface)
-                    .border(0.5.dp, SubtleDivider),
+                    .background(cs.studioSurfaceLow)
+                    .border(0.5.dp, cs.outlineVariant.copy(alpha = 0.6f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "Tracks",
-                    color = TextMuted,
+                    color = cs.onSurfaceVariant,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
 
-            // Vertically synced track labels with pill badges & subtle track icons
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3337,27 +3949,27 @@ private fun MultiTrackTimeline(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(CAMERA_ROW_HEIGHT)
-                        .background(if (isCameraTrackSelected) CardSurfaceActive else StudioSurface)
+                        .background(if (isCameraTrackSelected) cs.studioSurfaceHigh else cs.studioSurfaceLow)
                         .clickable(onClick = onSelectCameraTrack),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(AccentPrimary.copy(alpha = if (isCameraTrackSelected) 0.25f else 0.12f))
+                            .clip(CircleShape)
+                            .background(cs.primary.copy(alpha = if (isCameraTrackSelected) 0.25f else 0.14f))
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Videocam,
                             contentDescription = "Camera Track",
-                            tint = AccentPrimary,
+                            tint = cs.primary,
                             modifier = Modifier.size(10.dp)
                         )
                         Text(
                             text = "Cam",
-                            color = AccentPrimary,
+                            color = cs.primary,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -3370,17 +3982,17 @@ private fun MultiTrackTimeline(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(PARAM_ROW_HEIGHT)
-                            .background(if (isSelected) CardSurfaceActive else TimelineAltRow)
+                            .background(if (isSelected) cs.studioSurfaceHigh else cs.studioSurface)
                             .clickable { onSelectParameter(param.id) },
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(CircleShape)
                                 .background(AccentGold.copy(alpha = if (isSelected) 0.25f else 0.12f))
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Tune,
@@ -3406,26 +4018,26 @@ private fun MultiTrackTimeline(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(TRACK_HEIGHT)
-                            .background(if (track % 2 == 0) StudioSurface else TimelineAltRow),
+                            .background(if (track % 2 == 0) cs.studioSurfaceLow else cs.studioSurface),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(CardSurface)
-                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                                .clip(CircleShape)
+                                .background(cs.studioSurfaceHigh)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Layers,
                                 contentDescription = null,
-                                tint = TextMuted,
+                                tint = cs.onSurfaceVariant,
                                 modifier = Modifier.size(9.dp)
                             )
                             Text(
                                 text = "V${track + 1}",
-                                color = TextSecondary,
+                                color = cs.onSurfaceVariant,
                                 fontSize = 9.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Medium
@@ -3438,16 +4050,16 @@ private fun MultiTrackTimeline(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(AUDIO_ROW_HEIGHT)
-                        .background(if (selectedAudioClipId != null) CardSurfaceActive else StudioSurface),
+                        .background(if (selectedAudioClipId != null) cs.studioSurfaceHigh else cs.studioSurfaceLow),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
+                            .clip(CircleShape)
                             .background(AudioTeal.copy(alpha = if (selectedAudioClipId != null) 0.25f else 0.14f))
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
@@ -3467,7 +4079,7 @@ private fun MultiTrackTimeline(
             }
         }
 
-        VerticalDivider(thickness = 0.5.dp, color = SubtleDivider)
+        VerticalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.6f))
 
         // Horizontally Scrollable + Pinch-Zoomable Ruler & Multi-Track Canvas
         Box(
@@ -3551,9 +4163,9 @@ private fun MultiTrackTimeline(
                                             .fillMaxWidth()
                                             .height(TRACK_HEIGHT)
                                             .background(
-                                                if (track % 2 == 0) StudioSurface else TimelineAltRow
+                                                if (track % 2 == 0) cs.studioSurfaceLow else cs.studioSurface
                                             )
-                                            .border(0.5.dp, SubtleDivider.copy(alpha = 0.4f))
+                                            .border(0.5.dp, cs.outlineVariant.copy(alpha = 0.35f))
                                     )
                                 }
                             }
@@ -3623,13 +4235,13 @@ private fun MultiTrackTimeline(
                     }
                 }
 
-                // Vertical Cyan Snap Guide + Crisp White Playhead Needle with AccentPrimary Cap
+                val playheadColor = cs.primary
                 val headPath = remember { Path() }
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     snapGuideSec?.let { guideSec ->
                         val gx = (guideSec * pxPerSec).coerceIn(0f, size.width)
                         drawLine(
-                            color = AccentPrimary,
+                            color = playheadColor,
                             start = Offset(gx, 0f),
                             end = Offset(gx, size.height),
                             strokeWidth = 1.5.dp.toPx()
@@ -3647,7 +4259,7 @@ private fun MultiTrackTimeline(
                     headPath.lineTo(x, tipY)
                     headPath.lineTo(x - halfCap, shoulderY)
                     headPath.close()
-                    drawPath(headPath, color = AccentPrimary)
+                    drawPath(headPath, color = playheadColor)
                     drawLine(
                         color = Color.White,
                         start = Offset(x, 13.dp.toPx()),
@@ -3679,13 +4291,14 @@ private fun AudioTimelineRow(
     onMoveAudioClip: (String, Float) -> Unit,
     onTrimAudioClip: (String, Float, Float, Float) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val widthDp = dpPerSecDp * durationSec.coerceAtLeast(1f)
     Box(
         modifier = Modifier
             .width(widthDp)
             .height(AUDIO_ROW_HEIGHT)
-            .background(StudioSurface)
-            .border(0.5.dp, SubtleDivider.copy(alpha = 0.5f))
+            .background(cs.studioSurfaceLow)
+            .border(0.5.dp, cs.outlineVariant.copy(alpha = 0.45f))
             .pointerInput(Unit) {
                 detectTapGestures { onDeselectAll() }
             }
@@ -3693,7 +4306,7 @@ private fun AudioTimelineRow(
         if (audioClips.isEmpty()) {
             Text(
                 text = "Audio / Voiceover Track",
-                color = TextMuted,
+                color = cs.onSurfaceVariant.copy(alpha = 0.65f),
                 fontSize = 10.sp,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -3749,6 +4362,7 @@ private fun AudioClipBlock(
     onMove: (newStartSec: Float) -> Unit,
     onTrim: (newStartSec: Float, newTrimStartSec: Float, newDurationSec: Float) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val trimHitPx = with(density) { TRIM_HANDLE_WIDTH.toPx() }
 
@@ -3768,9 +4382,9 @@ private fun AudioClipBlock(
     val xOffsetPx = (clip.startTimeSec * pxPerSec).roundToInt()
     val widthDp = dpPerSecDp * clip.durationSec
 
-    val bodyColor = AudioTeal.copy(alpha = if (isSelected) 0.22f else 0.16f).compositeOver(TimelineBlockBase)
-    val borderColor = if (isSelected) Color.White else SubtleDivider
-    val shape = RoundedCornerShape(8.dp)
+    val bodyColor = AudioTeal.copy(alpha = if (isSelected) 0.24f else 0.16f).compositeOver(TimelineBlockBase)
+    val borderColor = if (isSelected) Color.White else cs.outlineVariant
+    val shape = RoundedCornerShape(10.dp)
 
     Box(
         modifier = Modifier
@@ -3917,7 +4531,6 @@ private fun AudioClipBlock(
                 }
             }
     ) {
-        // Waveform Canvas sliced proportionally to trimStartSec & durationSec
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -3961,7 +4574,6 @@ private fun AudioClipBlock(
             }
         }
 
-        // 4.dp left teal accent bar
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -3982,13 +4594,13 @@ private fun AudioClipBlock(
             Icon(
                 imageVector = if (clip.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.Rounded.GraphicEq,
                 contentDescription = null,
-                tint = if (clip.isMuted) TextSecondary else Color(0xFF5EEAD4),
+                tint = if (clip.isMuted) Color(0xFF94A3B8) else Color(0xFF5EEAD4),
                 modifier = Modifier.size(13.dp)
             )
             Spacer(Modifier.width(5.dp))
             Text(
                 text = clip.name,
-                color = TextPrimary,
+                color = Color(0xFFF3F4F8),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -4018,7 +4630,7 @@ private fun AudioClipBlock(
                             .width(2.5.dp)
                             .height(14.dp)
                             .clip(CircleShape)
-                            .background(StudioBlack)
+                            .background(Color.Black)
                     )
                 }
             }
@@ -4044,7 +4656,7 @@ private fun AudioClipBlock(
                             .width(2.5.dp)
                             .height(14.dp)
                             .clip(CircleShape)
-                            .background(StudioBlack)
+                            .background(Color.Black)
                     )
                 }
             }
@@ -4061,15 +4673,16 @@ private fun CameraTimelineRow(
     pxPerSec: Float,
     onSelect: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val widthDp = dpPerSecDp * durationSec.coerceAtLeast(1f)
     Box(
         modifier = Modifier
             .width(widthDp)
             .height(CAMERA_ROW_HEIGHT)
-            .background(if (isSelected) CardSurfaceActive else StudioSurface)
+            .background(if (isSelected) cs.studioSurfaceHigh else cs.studioSurfaceLow)
             .border(
                 width = if (isSelected) 1.dp else 0.5.dp,
-                color = if (isSelected) AccentPrimary else SubtleDivider.copy(alpha = 0.5f)
+                color = if (isSelected) cs.primary else cs.outlineVariant.copy(alpha = 0.45f)
             )
             .clickable(onClick = onSelect)
     ) {
@@ -4094,16 +4707,17 @@ private fun ParameterTimelineRow(
     pxPerSec: Float,
     onSelect: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val widthDp = dpPerSecDp * durationSec.coerceAtLeast(1f)
 
     Box(
         modifier = Modifier
             .width(widthDp)
             .height(PARAM_ROW_HEIGHT)
-            .background(if (isSelected) CardSurfaceActive else TimelineAltRow)
+            .background(if (isSelected) cs.studioSurfaceHigh else cs.studioSurface)
             .border(
                 width = if (isSelected) 1.dp else 0.5.dp,
-                color = if (isSelected) AccentGold else SubtleDivider.copy(alpha = 0.5f)
+                color = if (isSelected) AccentGold else cs.outlineVariant.copy(alpha = 0.45f)
             )
             .clickable(onClick = onSelect)
     ) {
@@ -4154,19 +4768,23 @@ private fun TimelineRuler(
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cs = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val latestOnSeek by rememberUpdatedState(onSeek)
-    val labelPaint = remember(density) {
+    val labelColorArgb = cs.onSurfaceVariant.toArgb()
+    val labelPaint = remember(density, labelColorArgb) {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = TextSecondary.toArgb()
+            color = labelColorArgb
             textSize = with(density) { 9.sp.toPx() }
             typeface = android.graphics.Typeface.MONOSPACE
         }
     }
+    val tickColor = cs.onSurfaceVariant.copy(alpha = 0.6f)
+    val subTickColor = cs.onSurfaceVariant.copy(alpha = 0.35f)
 
     Box(
         modifier = modifier
-            .background(StudioSurface)
+            .background(cs.studioSurfaceLow)
             .pointerInput(pxPerSec) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -4192,7 +4810,7 @@ private fun TimelineRuler(
             for (sec in 0..totalSeconds) {
                 val x = sec * pxPerSec
                 drawLine(
-                    color = TextSecondary.copy(alpha = 0.65f),
+                    color = tickColor,
                     start = Offset(x, bottom - 8.dp.toPx()),
                     end = Offset(x, bottom),
                     strokeWidth = 1.dp.toPx()
@@ -4200,7 +4818,7 @@ private fun TimelineRuler(
                 val halfX = x + pxPerSec * 0.5f
                 if (halfX <= size.width) {
                     drawLine(
-                        color = TextMuted.copy(alpha = 0.45f),
+                        color = subTickColor,
                         start = Offset(halfX, bottom - 4.dp.toPx()),
                         end = Offset(halfX, bottom),
                         strokeWidth = 0.75.dp.toPx()
@@ -4316,6 +4934,7 @@ private fun TimelineClipBlock(
     onMove: (newStartSec: Float, newTrackIndex: Int) -> Unit,
     onTrim: (newStartSec: Float, newDurationSec: Float) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val trimHitPx = with(density) { TRIM_HANDLE_WIDTH.toPx() }
 
@@ -4337,9 +4956,9 @@ private fun TimelineClipBlock(
     val widthDp = dpPerSecDp * clip.durationSec
 
     val accentColor = Color(clip.color)
-    val bodyColor = accentColor.copy(alpha = if (isSelected) 0.22f else 0.16f).compositeOver(TimelineBlockBase)
-    val borderColor = if (isSelected) Color.White else SubtleDivider
-    val shape = RoundedCornerShape(8.dp)
+    val bodyColor = accentColor.copy(alpha = if (isSelected) 0.24f else 0.16f).compositeOver(TimelineBlockBase)
+    val borderColor = if (isSelected) Color.White else cs.outlineVariant
+    val shape = RoundedCornerShape(10.dp)
 
     Box(
         modifier = Modifier
@@ -4486,7 +5105,6 @@ private fun TimelineClipBlock(
                 }
             }
     ) {
-        // 4.dp left accent bar matching object color
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -4533,7 +5151,7 @@ private fun TimelineClipBlock(
             Spacer(Modifier.width(5.dp))
             Text(
                 text = clip.name,
-                color = TextPrimary,
+                color = Color(0xFFF3F4F8),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -4553,7 +5171,6 @@ private fun TimelineClipBlock(
         }
 
         if (isSelected) {
-            // Left 18.dp generous trim hit zone with visible rounded pill grip
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -4575,12 +5192,11 @@ private fun TimelineClipBlock(
                             .width(2.5.dp)
                             .height(14.dp)
                             .clip(CircleShape)
-                            .background(StudioBlack)
+                            .background(Color.Black)
                     )
                 }
             }
 
-            // Right 18.dp generous trim hit zone with visible rounded pill grip
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -4602,7 +5218,7 @@ private fun TimelineClipBlock(
                             .width(2.5.dp)
                             .height(14.dp)
                             .clip(CircleShape)
-                            .background(StudioBlack)
+                            .background(Color.Black)
                     )
                 }
             }

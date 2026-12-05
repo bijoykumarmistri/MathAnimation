@@ -96,7 +96,7 @@ class ProjectRepository(context: Context) {
     fun createBlankProject(title: String = "Untitled Math Scene"): MathProject {
         return MathProject(
             id = UUID.randomUUID().toString(),
-            title = title,
+            title = title.trim().ifBlank { "Untitled Math Scene" },
             durationSec = 10f,
             clips = emptyList()
         )

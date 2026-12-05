@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,15 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.bkm.mathanimation.ui.theme.AccentPrimary
-import com.bkm.mathanimation.ui.theme.AccentPrimaryOnDark
-import com.bkm.mathanimation.ui.theme.CanvasBackdrop
-import com.bkm.mathanimation.ui.theme.CardSurface
-import com.bkm.mathanimation.ui.theme.CardSurfaceActive
-import com.bkm.mathanimation.ui.theme.StudioSurface
-import com.bkm.mathanimation.ui.theme.SubtleDivider
-import com.bkm.mathanimation.ui.theme.TextPrimary
-import com.bkm.mathanimation.ui.theme.TextSecondary
+import com.bkm.mathanimation.ui.theme.studioSurface
+import com.bkm.mathanimation.ui.theme.studioSurfaceHigh
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.pow
@@ -187,10 +182,21 @@ fun PrecisionScrubDock(
             }
         }
 
+        val primaryColor = MaterialTheme.colorScheme.primary
+        val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
+        val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+        val onPrimaryContainer = MaterialTheme.colorScheme.onPrimaryContainer
+        val textPrimary = MaterialTheme.colorScheme.onSurface
+        val textSecondary = MaterialTheme.colorScheme.onSurfaceVariant
+        val outlineColor = MaterialTheme.colorScheme.outlineVariant
+        val surfaceBg = MaterialTheme.colorScheme.studioSurface
+        val chipBg = MaterialTheme.colorScheme.studioSurfaceHigh
+        val rulerBg = MaterialTheme.colorScheme.surfaceContainerLowest
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(StudioSurface)
+                .background(surfaceBg)
         ) {
             StudioHairlineDivider()
             Column(
@@ -212,7 +218,7 @@ fun PrecisionScrubDock(
                     ) {
                         Text(
                             text = param.label,
-                            color = TextSecondary,
+                            color = textSecondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -221,15 +227,15 @@ fun PrecisionScrubDock(
                         )
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(CardSurfaceActive)
-                                .border(0.5.dp, AccentPrimary.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .clip(CircleShape)
+                                .background(primaryContainer)
+                                .border(0.5.dp, primaryColor.copy(alpha = 0.5f), CircleShape)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = formattedLive,
-                                color = AccentPrimary,
+                                color = onPrimaryContainer,
                                 style = TextStyle(
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 11.sp,
@@ -244,18 +250,18 @@ fun PrecisionScrubDock(
                     // 1. Keypad ("123") button
                     Surface(
                         onClick = { showNumberPad = true },
-                        shape = RoundedCornerShape(8.dp),
-                        color = CardSurface,
-                        border = BorderStroke(0.5.dp, SubtleDivider),
+                        shape = CircleShape,
+                        color = chipBg,
+                        border = BorderStroke(0.5.dp, outlineColor),
                         modifier = Modifier
                             .height(28.dp)
-                            .width(34.dp)
+                            .width(36.dp)
                             .semantics { contentDescription = "Numeric Keypad" }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
                                 text = "123",
-                                color = AccentPrimary,
+                                color = primaryColor,
                                 style = TextStyle(
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp,
@@ -279,7 +285,7 @@ fun PrecisionScrubDock(
                             applyValue(resetVal)
                             latestOnCommitEdit()
                         },
-                        tint = TextPrimary,
+                        tint = textPrimary,
                         size = 28.dp,
                         iconSize = 15.dp
                     )
@@ -292,8 +298,8 @@ fun PrecisionScrubDock(
                             showNumberPad = false
                             onDismiss()
                         },
-                        tint = AccentPrimaryOnDark,
-                        containerColor = AccentPrimary,
+                        tint = onPrimaryColor,
+                        containerColor = primaryColor,
                         size = 28.dp,
                         iconSize = 15.dp
                     )
@@ -304,9 +310,9 @@ fun PrecisionScrubDock(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(CanvasBackdrop)
-                        .border(0.5.dp, SubtleDivider, RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(rulerBg)
+                        .border(0.5.dp, outlineColor, RoundedCornerShape(12.dp))
                         .pointerInput(param.id, param.range.start, param.range.endInclusive, tickValueStep) {
                             var lastMajorBucket = 0
                             detectHorizontalDragGestures(
@@ -373,9 +379,9 @@ fun PrecisionScrubDock(
                             val isMajor = (idx % 5 == 0)
                             val halfH = if (isMajor) majorHalfH else minorHalfH
                             val color = if (isMajor) {
-                                TextPrimary.copy(alpha = 0.80f * edgeAlpha)
+                                textPrimary.copy(alpha = 0.80f * edgeAlpha)
                             } else {
-                                TextSecondary.copy(alpha = 0.42f * edgeAlpha)
+                                textSecondary.copy(alpha = 0.42f * edgeAlpha)
                             }
 
                             drawLine(
@@ -387,11 +393,11 @@ fun PrecisionScrubDock(
                             )
                         }
 
-                        // Fixed Center AccentPrimary Indicator Needle
+                        // Fixed Center Primary Indicator Needle
                         val needleTop = 4.dp.toPx()
                         val needleBottom = size.height - 4.dp.toPx()
                         drawLine(
-                            color = AccentPrimary,
+                            color = primaryColor,
                             start = Offset(centerX, needleTop),
                             end = Offset(centerX, needleBottom),
                             strokeWidth = 2.dp.toPx(),
@@ -407,7 +413,7 @@ fun PrecisionScrubDock(
                             lineTo(centerX, triH)
                             close()
                         }
-                        drawPath(path = notch, color = AccentPrimary)
+                        drawPath(path = notch, color = primaryColor)
                     }
                 }
             }

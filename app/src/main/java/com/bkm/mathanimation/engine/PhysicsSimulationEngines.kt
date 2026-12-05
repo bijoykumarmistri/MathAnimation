@@ -372,6 +372,15 @@ class WaveInterferenceRenderer {
 
     private val slitYBuffer = FloatArray(5)
 
+    fun release() {
+        previewBitmap?.let { if (!it.isRecycled) it.recycle() }
+        previewBitmap = null
+        previewPixels = null
+        exportBitmap?.let { if (!it.isRecycled) it.recycle() }
+        exportBitmap = null
+        exportPixels = null
+    }
+
     companion object {
         const val PREVIEW_W = 160
         const val PREVIEW_H = 96

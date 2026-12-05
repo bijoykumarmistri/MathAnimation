@@ -30,12 +30,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,13 +66,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.bkm.mathanimation.ui.theme.AccentPrimary
-import com.bkm.mathanimation.ui.theme.AccentPrimaryOnDark
-import com.bkm.mathanimation.ui.theme.CardSurface
-import com.bkm.mathanimation.ui.theme.CardSurfaceActive
-import com.bkm.mathanimation.ui.theme.SubtleDivider
-import com.bkm.mathanimation.ui.theme.TextPrimary
-import com.bkm.mathanimation.ui.theme.TextSecondary
+import com.bkm.mathanimation.ui.theme.studioSurfaceHigh
+import com.bkm.mathanimation.ui.theme.studioSurfaceLow
 import kotlin.math.abs
 
 /**
@@ -88,11 +85,16 @@ fun StudioSlider(
     onDragStart: (() -> Unit)? = null,
     onDragEnd: (() -> Unit)? = null,
     onValuePillClick: (() -> Unit)? = null,
-    accentColor: Color = AccentPrimary
+    accentColor: Color = MaterialTheme.colorScheme.primary
 ) {
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f)
     val clamped = value.coerceIn(valueRange.start, valueRange.endInclusive)
     val fraction = ((clamped - valueRange.start) / span).coerceIn(0f, 1f)
+    val trackInactiveColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val textPrimary = MaterialTheme.colorScheme.onSurface
+    val textSecondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val pillBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
 
     val latestRange by rememberUpdatedState(valueRange)
     val latestOnValueChange by rememberUpdatedState(onValueChange)
@@ -110,7 +112,7 @@ fun StudioSlider(
         ) {
             Text(
                 text = label,
-                color = TextSecondary,
+                color = textSecondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -118,22 +120,22 @@ fun StudioSlider(
                 modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(8.dp))
-            val pillShape = RoundedCornerShape(6.dp)
+            val pillShape = CircleShape
             Box(
                 modifier = Modifier
                     .clip(pillShape)
-                    .background(CardSurfaceActive)
-                    .border(0.5.dp, SubtleDivider, pillShape)
+                    .background(pillBg)
+                    .border(0.5.dp, outlineColor, pillShape)
                     .then(
                         if (onValuePillClick != null) Modifier.clickable(onClick = onValuePillClick)
                         else Modifier
                     )
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = valueText,
-                    color = TextPrimary,
+                    color = textPrimary,
                     style = TextStyle(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
@@ -192,7 +194,7 @@ fun StudioSlider(
 
                 // Inactive track
                 drawRoundRect(
-                    color = CardSurfaceActive,
+                    color = trackInactiveColor,
                     topLeft = Offset(pad, cy - trackHeightPx * 0.5f),
                     size = Size(usable, trackHeightPx),
                     cornerRadius = corner
@@ -241,23 +243,23 @@ fun <T> StudioSegmentedToggle(
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    height: Dp = 30.dp,
+    height: Dp = 32.dp,
     icons: ((T) -> ImageVector?)? = null,
-    containerColor: Color = CardSurface,
-    activeColor: Color = AccentPrimary,
-    activeContentColor: Color = AccentPrimaryOnDark,
-    inactiveContentColor: Color = TextSecondary
+    containerColor: Color = MaterialTheme.colorScheme.studioSurfaceHigh,
+    activeColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    activeContentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    inactiveContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
     if (options.isEmpty()) return
     val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    val pillShape = RoundedCornerShape(50)
+    val pillShape = CircleShape
 
     BoxWithConstraints(
         modifier = modifier
             .height(height)
             .clip(pillShape)
             .background(containerColor)
-            .border(0.5.dp, SubtleDivider, pillShape)
+            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, pillShape)
             .padding(2.dp)
     ) {
         val segmentWidth = maxWidth / options.size
@@ -315,18 +317,18 @@ fun <T> StudioSegmentedToggle(
 }
 
 /**
- * Clean tonal container card (`RoundedCornerShape(14.dp)` in `CardSurface`, `0.5.dp` border, `12.dp` padding).
+ * Clean tonal container card (`RoundedCornerShape(16.dp)` in M3 `surfaceContainerLow`, `0.5.dp` border).
  */
 @Composable
 fun StudioCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
-    containerColor: Color = CardSurface,
-    borderColor: Color = SubtleDivider,
+    containerColor: Color = MaterialTheme.colorScheme.studioSurfaceLow,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
     contentPadding: PaddingValues = PaddingValues(12.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(16.dp)
     val border = BorderStroke(0.5.dp, borderColor)
     if (onClick != null) {
         Surface(
@@ -359,7 +361,7 @@ fun StudioCard(
 }
 
 /**
- * Consistent `34.dp` rounded-square (`10.dp` radius) studio icon button.
+ * Consistent M3 pill-square studio icon button.
  */
 @Composable
 fun StudioIconButton(
@@ -369,21 +371,25 @@ fun StudioIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     active: Boolean = false,
-    tint: Color = TextPrimary,
-    activeTint: Color = AccentPrimary,
-    containerColor: Color = CardSurface,
-    activeContainerColor: Color = CardSurfaceActive,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    activeTint: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    containerColor: Color = MaterialTheme.colorScheme.studioSurfaceHigh,
+    activeContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     size: Dp = 34.dp,
     iconSize: Dp = 17.dp
 ) {
     val resolvedTint = if (active) activeTint else tint
     val resolvedBg = if (active) activeContainerColor else containerColor
-    val resolvedBorder = if (active) activeTint.copy(alpha = 0.55f) else SubtleDivider
+    val resolvedBorder = if (active) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
 
     Surface(
         onClick = { if (enabled) onClick() },
         enabled = enabled,
-        shape = RoundedCornerShape(10.dp),
+        shape = CircleShape,
         color = resolvedBg,
         border = BorderStroke(0.5.dp, resolvedBorder),
         modifier = modifier
@@ -407,7 +413,7 @@ fun StudioHairlineDivider(
 ) {
     HorizontalDivider(
         thickness = 0.5.dp,
-        color = SubtleDivider,
+        color = MaterialTheme.colorScheme.outlineVariant,
         modifier = modifier
     )
 }
@@ -415,10 +421,6 @@ fun StudioHairlineDivider(
 /**
  * Touch-safe parameter row designed for scrollable inspector columns.
  * Vertical swipes anywhere on the row pass straight through to the parent scroll container.
- *
- * - Tap `-` / `+` (`32.dp` touch targets) for single-step nudges; press-and-hold (350ms delay,
- *   70ms repeat) for continuous stepping batched into a single Undo gesture.
- * - Tap the row or Value Pill to select it as the Active Parameter and open [PrecisionScrubDock].
  */
 @Composable
 fun StudioParameterRow(
@@ -465,24 +467,24 @@ fun StudioParameterRow(
         onSelect?.invoke()
     }
 
-    val shape = RoundedCornerShape(12.dp)
-    val borderColor = if (isSelected) AccentPrimary else SubtleDivider
+    val shape = RoundedCornerShape(16.dp)
+    val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
     val borderWidth = if (isSelected) 1.dp else 0.5.dp
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(46.dp)
             .clip(shape)
-            .background(CardSurface)
+            .background(MaterialTheme.colorScheme.studioSurfaceLow)
             .border(borderWidth, borderColor, shape)
             .clickable(onClick = ::selectThisParam)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
-            color = TextPrimary,
+            color = MaterialTheme.colorScheme.onSurface,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -513,20 +515,31 @@ fun StudioParameterRow(
                 modifier = Modifier
                     .widthIn(min = 58.dp)
                     .height(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(CardSurfaceActive)
+                    .clip(CircleShape)
+                    .background(
+                        if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.studioSurfaceHigh
+                    )
                     .border(
                         width = 0.5.dp,
-                        color = if (isSelected) AccentPrimary.copy(alpha = 0.65f) else SubtleDivider,
-                        shape = RoundedCornerShape(8.dp)
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                        shape = CircleShape
                     )
                     .clickable(onClick = ::selectThisParam)
-                    .padding(horizontal = 7.dp),
+                    .padding(horizontal = 9.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = format(value),
-                    color = if (isSelected) AccentPrimary else TextPrimary,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
                     style = TextStyle(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
@@ -583,9 +596,9 @@ private fun StepperRepeatButton(
     Box(
         modifier = Modifier
             .size(32.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(CardSurfaceActive)
-            .border(0.5.dp, SubtleDivider, RoundedCornerShape(8.dp))
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.studioSurfaceHigh)
+            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
             .semantics { this.contentDescription = contentDescription }
             .pointerInput(direction) {
                 awaitEachGesture {
@@ -687,15 +700,14 @@ private fun StepperRepeatButton(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = TextPrimary,
+            tint = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.size(16.dp)
         )
     }
 }
 
 /**
- * Spacious wrapped chip grid (`minHeight = 36.dp`, `6.dp` spacing, `RoundedCornerShape(10.dp)`)
- * for Shape Type, Cut Mode, Entry/Exit Animation, Motion Feel, and Text Morph Style pickers.
+ * Spacious wrapped chip grid (`minHeight = 36.dp`, `6.dp` spacing, `CircleShape` M3 pills).
  */
 @Composable
 fun <T> StudioChipGrid(
@@ -726,24 +738,36 @@ fun StudioOptionChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = CircleShape
     Surface(
         onClick = onClick,
         shape = shape,
-        color = if (selected) AccentPrimary.copy(alpha = 0.2f) else CardSurfaceActive,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.studioSurfaceHigh
+        },
         border = BorderStroke(
             width = if (selected) 1.dp else 0.5.dp,
-            color = if (selected) AccentPrimary else SubtleDivider
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
         ),
         modifier = modifier.heightIn(min = 36.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
         ) {
             Text(
                 text = text,
-                color = if (selected) AccentPrimary else TextPrimary,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
                 fontSize = 11.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,

@@ -16,10 +16,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -36,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -76,16 +78,10 @@ import com.bkm.mathanimation.model.MathParameter
 import com.bkm.mathanimation.ui.components.StudioHairlineDivider
 import com.bkm.mathanimation.ui.components.StudioSegmentedToggle
 import com.bkm.mathanimation.ui.theme.AccentGold
-import com.bkm.mathanimation.ui.theme.AccentPrimary
-import com.bkm.mathanimation.ui.theme.AccentPrimaryOnDark
-import com.bkm.mathanimation.ui.theme.CanvasBackdrop
-import com.bkm.mathanimation.ui.theme.CardSurface
-import com.bkm.mathanimation.ui.theme.CardSurfaceActive
-import com.bkm.mathanimation.ui.theme.PanelSurface
 import com.bkm.mathanimation.ui.theme.StudioTheme
-import com.bkm.mathanimation.ui.theme.SubtleDivider
-import com.bkm.mathanimation.ui.theme.TextPrimary
-import com.bkm.mathanimation.ui.theme.TextSecondary
+import com.bkm.mathanimation.ui.theme.studioSurface
+import com.bkm.mathanimation.ui.theme.studioSurfaceHigh
+import com.bkm.mathanimation.ui.theme.studioSurfaceLow
 
 enum class MathInputMode {
     LATEX,
@@ -132,6 +128,7 @@ fun MathKeyboardDialog(
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val cs = MaterialTheme.colorScheme
 
     val latexCache = remember { LatexBitmapCache(maxSizeKb = 4 * 1024) }
 
@@ -141,7 +138,8 @@ fun MathKeyboardDialog(
 
     LaunchedEffect(useSystemKeyboard) {
         if (useSystemKeyboard) {
-            focusRequester.requestFocus()
+            kotlinx.coroutines.delay(40L)
+            runCatching { focusRequester.requestFocus() }
             keyboardController?.show()
         } else {
             keyboardController?.hide()
@@ -202,96 +200,164 @@ fun MathKeyboardDialog(
             dismissOnClickOutside = false
         )
     ) {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = PanelSurface,
-            border = BorderStroke(0.5.dp, SubtleDivider),
-            modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.93f)
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.BottomCenter
         ) {
-            Column(
+            Surface(
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = cs.studioSurface,
+                border = BorderStroke(0.5.dp, cs.outlineVariant),
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.85f)
             ) {
-                // =============================================================
-                // 1. PROMINENT SYMBOLIC PREVIEW STAGE (LATEX & FORMULA MODES)
-                // =============================================================
-                val previewBorderColor = when {
-                    fieldValue.text.isBlank() -> SubtleDivider
-                    validation.isValid -> StudioTheme.AccentGreen.copy(alpha = 0.65f)
-                    else -> AccentGold.copy(alpha = 0.7f)
-                }
-
-                Box(
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(76.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF09090D))
-                        .border(1.dp, previewBorderColor, RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (displayBitmap != null) {
-                        Image(
-                            bitmap = displayBitmap,
-                            contentDescription = "Live equation preview",
-                            contentScale = ContentScale.Fit,
-                            alpha = previewAlpha,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
-                    } else {
-                        Text(
-                            text = if (mode == MathInputMode.LATEX) {
-                                "$title — tap keys to build equation"
-                            } else {
-                                "$title — tap keys to build formula"
-                            },
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
-                    }
-
-                    // Pinned live Validity Status Pill in top-right corner
-                    val pillAccent = when {
-                        validation.isValid -> StudioTheme.AccentGreen
-                        else -> AccentGold
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color(0xFF09090D).copy(alpha = 0.88f),
-                        border = BorderStroke(0.75.dp, pillAccent.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
+                    // 0. TOP ACTION HEADER (Title + ABC/Math + Cancel + Done)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (validation.isValid) "✓ Valid" else "⚠ ${validation.message}",
-                            color = pillAccent,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            text = title,
+                            color = cs.onSurface,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            modifier = Modifier.weight(1f)
                         )
-                    }
-                }
 
-                // =============================================================
-                // 2. SLIM EDITABLE INPUT + ACTIONS ROW
-                // =============================================================
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                        Surface(
+                            onClick = { useSystemKeyboard = !useSystemKeyboard },
+                            shape = CircleShape,
+                            color = if (useSystemKeyboard) cs.primaryContainer else cs.studioSurfaceHigh,
+                            border = BorderStroke(
+                                0.5.dp,
+                                if (useSystemKeyboard) cs.primary else cs.outlineVariant
+                            ),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Keyboard,
+                                    contentDescription = "Toggle System Keyboard",
+                                    tint = if (useSystemKeyboard) cs.onPrimaryContainer else cs.onSurface,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (useSystemKeyboard) "Math" else "ABC",
+                                    color = if (useSystemKeyboard) cs.onPrimaryContainer else cs.onSurface,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        TextButton(
+                            onClick = onDismiss,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Text("Cancel", color = cs.onSurfaceVariant, fontSize = 12.sp)
+                        }
+
+                        Button(
+                            onClick = {
+                                if (canConfirm) {
+                                    onConfirm(fieldValue.text)
+                                    onDismiss()
+                                }
+                            },
+                            enabled = canConfirm,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = cs.primary,
+                                contentColor = cs.onPrimary,
+                                disabledContainerColor = cs.studioSurfaceHigh,
+                                disabledContentColor = cs.onSurfaceVariant.copy(alpha = 0.4f)
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Text("Done", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+
+                    // 1. SYMBOLIC PREVIEW STAGE (Pure dark canvas for crisp white LaTeX)
+                    val previewBorderColor = when {
+                        fieldValue.text.isBlank() -> cs.outlineVariant
+                        validation.isValid -> StudioTheme.AccentGreen.copy(alpha = 0.65f)
+                        else -> AccentGold.copy(alpha = 0.7f)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(84.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF09090D))
+                            .border(1.dp, previewBorderColor, RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (displayBitmap != null) {
+                            Image(
+                                bitmap = displayBitmap,
+                                contentDescription = "Live equation preview",
+                                contentScale = ContentScale.Fit,
+                                alpha = previewAlpha,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        } else {
+                            Text(
+                                text = if (mode == MathInputMode.LATEX) {
+                                    "Tap keys below to build equation"
+                                } else {
+                                    "Tap keys below to build formula"
+                                },
+                                color = cs.onSurfaceVariant,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                        }
+
+                        val pillAccent = if (validation.isValid) StudioTheme.AccentGreen else AccentGold
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF09090D).copy(alpha = 0.88f),
+                            border = BorderStroke(0.75.dp, pillAccent.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                        ) {
+                            Text(
+                                text = if (validation.isValid) "✓ Valid" else "⚠ ${validation.message}",
+                                color = pillAccent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    // 2. FULL-WIDTH EDITABLE INPUT
                     OutlinedTextField(
                         value = fieldValue,
                         onValueChange = { next -> fieldValue = next },
@@ -304,15 +370,16 @@ fun MathKeyboardDialog(
                                 } else {
                                     "Tap keys to write formula..."
                                 },
-                                color = TextSecondary,
+                                color = cs.onSurfaceVariant.copy(alpha = 0.65f),
                                 fontSize = 12.sp
                             )
                         },
                         textStyle = LocalTextStyle.current.copy(
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.sp,
-                            color = TextPrimary
+                            color = cs.onSurface
                         ),
+                        shape = RoundedCornerShape(14.dp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(
                             onDone = {
@@ -323,121 +390,54 @@ fun MathKeyboardDialog(
                             }
                         ),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AccentPrimary,
-                            unfocusedBorderColor = SubtleDivider,
-                            focusedContainerColor = CanvasBackdrop,
-                            unfocusedContainerColor = CanvasBackdrop,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            cursorColor = AccentPrimary
+                            focusedBorderColor = cs.primary,
+                            unfocusedBorderColor = cs.outlineVariant,
+                            focusedContainerColor = cs.studioSurfaceLow,
+                            unfocusedContainerColor = cs.studioSurfaceLow,
+                            focusedTextColor = cs.onSurface,
+                            unfocusedTextColor = cs.onSurface,
+                            cursorColor = cs.primary
                         ),
                         modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 46.dp)
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .focusRequester(focusRequester)
                     )
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            onClick = { useSystemKeyboard = !useSystemKeyboard },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (useSystemKeyboard) AccentPrimary.copy(alpha = 0.2f) else CardSurface,
-                            border = BorderStroke(
-                                0.5.dp,
-                                if (useSystemKeyboard) AccentPrimary else SubtleDivider
-                            ),
-                            modifier = Modifier.height(40.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Keyboard,
-                                    contentDescription = "Toggle System Keyboard",
-                                    tint = if (useSystemKeyboard) AccentPrimary else TextPrimary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = if (useSystemKeyboard) "Math" else "ABC",
-                                    color = if (useSystemKeyboard) AccentPrimary else TextPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-
-                        TextButton(
-                            onClick = onDismiss,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.height(40.dp)
-                        ) {
-                            Text("Cancel", color = TextSecondary, fontSize = 12.sp)
-                        }
-
-                        Button(
-                            onClick = {
-                                if (canConfirm) {
-                                    onConfirm(fieldValue.text)
-                                    onDismiss()
-                                }
-                            },
-                            enabled = canConfirm,
-                            shape = RoundedCornerShape(50),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AccentPrimary,
-                                contentColor = AccentPrimaryOnDark,
-                                disabledContainerColor = CardSurfaceActive,
-                                disabledContentColor = TextSecondary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                            modifier = Modifier.height(40.dp)
-                        ) {
-                            Text("Done", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                    }
-                }
-
-                // =============================================================
-                // 3. KEYPAD NAVIGATION STRIP
-                // =============================================================
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                    // 3. FULL-WIDTH SEGMENTED CATEGORY TABS
                     StudioSegmentedToggle(
                         options = MathKeyTab.entries.map { it to it.label },
                         selected = activeTab,
                         onSelect = { activeTab = it },
-                        height = 34.dp,
-                        modifier = Modifier.width(248.dp)
+                        height = 36.dp,
+                        modifier = Modifier.fillMaxWidth()
                     )
 
+                    // 4. KEYPAD NAVIGATION STRIP
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         NavUtilityButton(
                             label = null,
                             icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                             contentDescription = "Cursor Left",
+                            modifier = Modifier.weight(1f),
                             onClick = { fieldValue = moveCursor(fieldValue, -1) }
                         )
                         NavUtilityButton(
                             label = null,
                             icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = "Cursor Right",
+                            modifier = Modifier.weight(1f),
                             onClick = { fieldValue = moveCursor(fieldValue, 1) }
                         )
                         NavUtilityButton(
                             label = "⇥ Next",
                             icon = Icons.AutoMirrored.Rounded.KeyboardTab,
                             contentDescription = "Next Slot",
+                            modifier = Modifier.weight(1.45f),
                             accent = true,
                             onClick = { fieldValue = jumpToNextSlot(fieldValue) }
                         )
@@ -445,52 +445,52 @@ fun MathKeyboardDialog(
                             label = null,
                             icon = Icons.AutoMirrored.Rounded.Backspace,
                             contentDescription = "Backspace",
+                            modifier = Modifier.weight(1f),
                             onClick = { fieldValue = backspaceAtCursor(fieldValue) }
                         )
                         NavUtilityButton(
                             label = "Clear",
                             icon = Icons.Rounded.Close,
                             contentDescription = "Clear All",
+                            modifier = Modifier.weight(1.25f),
                             danger = true,
                             onClick = {
                                 fieldValue = TextFieldValue(text = "", selection = TextRange(0))
                             }
                         )
                     }
-                }
 
-                StudioHairlineDivider()
+                    StudioHairlineDivider()
 
-                // =============================================================
-                // 3. FINGER-FRIENDLY KEY GRID
-                // =============================================================
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    when (activeTab) {
-                        MathKeyTab.BASIC -> BasicKeyGrid(
-                            mode = mode,
-                            onInsert = { snippet -> fieldValue = insertMathSnippet(fieldValue, snippet) }
-                        )
-                        MathKeyTab.FUNCTIONS -> FunctionsKeyGrid(
-                            mode = mode,
-                            onInsert = { snippet -> fieldValue = insertMathSnippet(fieldValue, snippet) }
-                        )
-                        MathKeyTab.CALCULUS -> CalculusKeyGrid(
-                            mode = mode,
-                            onInsert = { snippet -> fieldValue = insertMathSnippet(fieldValue, snippet) }
-                        )
-                        MathKeyTab.TEMPLATES -> TemplatesAndSlidersGrid(
-                            mode = mode,
-                            parameters = parameters,
-                            onInsertSlider = { snippet -> fieldValue = insertMathSnippet(fieldValue, snippet) },
-                            onApplyPreset = { code ->
-                                fieldValue = TextFieldValue(text = code, selection = TextRange(code.length))
-                            }
-                        )
+                    // 5. PORTRAIT FINGER-FRIENDLY KEY GRID (height >= 44.dp per key)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        when (activeTab) {
+                            MathKeyTab.BASIC -> BasicKeyGrid(
+                                mode = mode,
+                                onInsert = { snippet -> fieldValue = insertMathSnippet(fieldValue, snippet) }
+                            )
+                            MathKeyTab.FUNCTIONS -> FunctionsKeyGrid(
+                                mode = mode,
+                                onInsert = { snippet -> fieldValue = insertMathSnippet(fieldValue, snippet) }
+                            )
+                            MathKeyTab.CALCULUS -> CalculusKeyGrid(
+                                mode = mode,
+                                onInsert = { snippet -> fieldValue = insertMathSnippet(fieldValue, snippet) }
+                            )
+                            MathKeyTab.TEMPLATES -> TemplatesAndSlidersGrid(
+                                mode = mode,
+                                parameters = parameters,
+                                onInsertSlider = { snippet -> fieldValue = insertMathSnippet(fieldValue, snippet) },
+                                onApplyPreset = { code ->
+                                    fieldValue = TextFieldValue(text = code, selection = TextRange(code.length))
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -499,7 +499,7 @@ fun MathKeyboardDialog(
 }
 
 // =============================================================================
-// Tab Key Grids
+// Portrait Tab Key Grids (4- or 5-column rows, >= 44.dp key height)
 // =============================================================================
 @Composable
 private fun BasicKeyGrid(
@@ -510,39 +510,57 @@ private fun BasicKeyGrid(
         if (mode == MathInputMode.LATEX) {
             listOf(
                 listOf(
-                    KeySpec("7", "7"), KeySpec("8", "8"), KeySpec("9", "9"), KeySpec("÷", "\\div "),
-                    KeySpec("x", "x", accent = true), KeySpec("y", "y", accent = true), KeySpec("a/b", "\\frac{}{}", accent = true)
+                    KeySpec("7", "7"), KeySpec("8", "8"), KeySpec("9", "9"),
+                    KeySpec("÷", "\\div "), KeySpec("x", "x", accent = true)
                 ),
                 listOf(
-                    KeySpec("4", "4"), KeySpec("5", "5"), KeySpec("6", "6"), KeySpec("×", "\\cdot "),
-                    KeySpec("t", "t", accent = true), KeySpec("u", "u", accent = true), KeySpec("x²", "^{2}", accent = true)
+                    KeySpec("4", "4"), KeySpec("5", "5"), KeySpec("6", "6"),
+                    KeySpec("×", "\\cdot "), KeySpec("y", "y", accent = true)
                 ),
                 listOf(
-                    KeySpec("1", "1"), KeySpec("2", "2"), KeySpec("3", "3"), KeySpec("−", "-"),
-                    KeySpec("( )", "()", accent = true), KeySpec("√", "\\sqrt{}", accent = true), KeySpec("xⁿ", "^{}", accent = true)
+                    KeySpec("1", "1"), KeySpec("2", "2"), KeySpec("3", "3"),
+                    KeySpec("−", "-"), KeySpec("t", "t", accent = true)
                 ),
                 listOf(
-                    KeySpec("0", "0"), KeySpec(".", "."), KeySpec("=", "="), KeySpec("+", "+"),
-                    KeySpec("π", "\\pi", accent = true), KeySpec("e", "e", accent = true), KeySpec(",", ",")
+                    KeySpec("0", "0"), KeySpec(".", "."), KeySpec("=", "="),
+                    KeySpec("+", "+"), KeySpec("a/b", "\\frac{}{}", accent = true)
+                ),
+                listOf(
+                    KeySpec("( )", "()", accent = true), KeySpec("√", "\\sqrt{}", accent = true),
+                    KeySpec("x²", "^{2}", accent = true), KeySpec("xⁿ", "^{}", accent = true),
+                    KeySpec("π", "\\pi", accent = true)
+                ),
+                listOf(
+                    KeySpec("u", "u", accent = true), KeySpec("e", "e", accent = true),
+                    KeySpec(",", ","), KeySpec("|x|", "\\left|\\right|"), KeySpec("±", "\\pm ")
                 )
             )
         } else {
             listOf(
                 listOf(
-                    KeySpec("7", "7"), KeySpec("8", "8"), KeySpec("9", "9"), KeySpec("÷", "/"),
-                    KeySpec("x", "x", accent = true), KeySpec("y", "y", accent = true), KeySpec("a/b", "()/()", accent = true)
+                    KeySpec("7", "7"), KeySpec("8", "8"), KeySpec("9", "9"),
+                    KeySpec("÷", "/"), KeySpec("x", "x", accent = true)
                 ),
                 listOf(
-                    KeySpec("4", "4"), KeySpec("5", "5"), KeySpec("6", "6"), KeySpec("×", "*"),
-                    KeySpec("t", "t", accent = true), KeySpec("u", "u", accent = true), KeySpec("x²", "^2", accent = true)
+                    KeySpec("4", "4"), KeySpec("5", "5"), KeySpec("6", "6"),
+                    KeySpec("×", "*"), KeySpec("y", "y", accent = true)
                 ),
                 listOf(
-                    KeySpec("1", "1"), KeySpec("2", "2"), KeySpec("3", "3"), KeySpec("−", "-"),
-                    KeySpec("( )", "()", accent = true), KeySpec("√", "sqrt()", accent = true), KeySpec("xⁿ", "^()", accent = true)
+                    KeySpec("1", "1"), KeySpec("2", "2"), KeySpec("3", "3"),
+                    KeySpec("−", "-"), KeySpec("t", "t", accent = true)
                 ),
                 listOf(
-                    KeySpec("0", "0"), KeySpec(".", "."), KeySpec("π", "pi"), KeySpec("+", "+"),
-                    KeySpec("e", "e", accent = true), KeySpec(",", ","), KeySpec("|x|", "abs()")
+                    KeySpec("0", "0"), KeySpec(".", "."), KeySpec(",", ","),
+                    KeySpec("+", "+"), KeySpec("a/b", "()/()", accent = true)
+                ),
+                listOf(
+                    KeySpec("( )", "()", accent = true), KeySpec("√", "sqrt()", accent = true),
+                    KeySpec("x²", "^2", accent = true), KeySpec("xⁿ", "^()", accent = true),
+                    KeySpec("π", "pi", accent = true)
+                ),
+                listOf(
+                    KeySpec("u", "u", accent = true), KeySpec("e", "e", accent = true),
+                    KeySpec("|x|", "abs()"), KeySpec("sin", "sin()"), KeySpec("cos", "cos()")
                 )
             )
         }
@@ -559,33 +577,19 @@ private fun FunctionsKeyGrid(
     val rows = remember(mode) {
         if (mode == MathInputMode.LATEX) {
             listOf(
-                listOf(
-                    KeySpec("sin", "\\sin()"), KeySpec("cos", "\\cos()"), KeySpec("tan", "\\tan()"),
-                    KeySpec("csc", "\\csc()"), KeySpec("sec", "\\sec()"), KeySpec("cot", "\\cot()")
-                ),
-                listOf(
-                    KeySpec("ln", "\\ln()"), KeySpec("log", "\\log()"), KeySpec("eˣ", "e^{}"),
-                    KeySpec("|x|", "\\left|\\right|"), KeySpec("π", "\\pi", accent = true), KeySpec("∞", "\\infty", accent = true)
-                ),
-                listOf(
-                    KeySpec("≤", "\\le "), KeySpec("≥", "\\ge "), KeySpec("≠", "\\neq "),
-                    KeySpec("≈", "\\approx "), KeySpec("√", "\\sqrt{}"), KeySpec("a/b", "\\frac{}{}")
-                )
+                listOf(KeySpec("sin", "\\sin()"), KeySpec("cos", "\\cos()"), KeySpec("tan", "\\tan()"), KeySpec("cot", "\\cot()")),
+                listOf(KeySpec("csc", "\\csc()"), KeySpec("sec", "\\sec()"), KeySpec("ln", "\\ln()"), KeySpec("log", "\\log()")),
+                listOf(KeySpec("eˣ", "e^{}"), KeySpec("|x|", "\\left|\\right|"), KeySpec("π", "\\pi", accent = true), KeySpec("∞", "\\infty", accent = true)),
+                listOf(KeySpec("≤", "\\le "), KeySpec("≥", "\\ge "), KeySpec("≠", "\\neq "), KeySpec("≈", "\\approx ")),
+                listOf(KeySpec("√", "\\sqrt{}"), KeySpec("a/b", "\\frac{}{}"), KeySpec("( )", "()"), KeySpec("xⁿ", "^{}"))
             )
         } else {
             listOf(
-                listOf(
-                    KeySpec("sin", "sin()"), KeySpec("cos", "cos()"), KeySpec("tan", "tan()"),
-                    KeySpec("csc", "1/sin()"), KeySpec("sec", "1/cos()"), KeySpec("cot", "1/tan()")
-                ),
-                listOf(
-                    KeySpec("ln", "log()"), KeySpec("log₁₀", "log10()"), KeySpec("eˣ", "exp()"),
-                    KeySpec("|x|", "abs()"), KeySpec("π", "pi", accent = true), KeySpec("e", "e", accent = true)
-                ),
-                listOf(
-                    KeySpec("√", "sqrt()"), KeySpec("x²", "^2"), KeySpec("xⁿ", "^()"),
-                    KeySpec("a/b", "()/()"), KeySpec("( )", "()"), KeySpec("t", "t", accent = true)
-                )
+                listOf(KeySpec("sin", "sin()"), KeySpec("cos", "cos()"), KeySpec("tan", "tan()"), KeySpec("cot", "1/tan()")),
+                listOf(KeySpec("csc", "1/sin()"), KeySpec("sec", "1/cos()"), KeySpec("ln", "log()"), KeySpec("log₁₀", "log10()")),
+                listOf(KeySpec("eˣ", "exp()"), KeySpec("|x|", "abs()"), KeySpec("π", "pi", accent = true), KeySpec("e", "e", accent = true)),
+                listOf(KeySpec("√", "sqrt()"), KeySpec("x²", "^2"), KeySpec("xⁿ", "^()"), KeySpec("a/b", "()/()")),
+                listOf(KeySpec("( )", "()"), KeySpec("t", "t", accent = true), KeySpec("x", "x", accent = true), KeySpec("y", "y", accent = true))
             )
         }
     }
@@ -605,25 +609,31 @@ private fun CalculusKeyGrid(
                     KeySpec("∫", "\\int ", accent = true),
                     KeySpec("∫ₐᵇ", "\\int_{}^{}", accent = true),
                     KeySpec("∬", "\\iint ", accent = true),
-                    KeySpec("∮", "\\oint ", accent = true),
-                    KeySpec("∇", "\\nabla ", accent = true),
-                    KeySpec("∂", "\\partial ", accent = true)
+                    KeySpec("∮", "\\oint ", accent = true)
                 ),
                 listOf(
                     KeySpec("d/dx", "\\frac{d}{dx}", accent = true),
                     KeySpec("∂/∂x", "\\frac{\\partial}{\\partial x}", accent = true),
                     KeySpec("∂/∂y", "\\frac{\\partial}{\\partial y}", accent = true),
+                    KeySpec("∇", "\\nabla ", accent = true)
+                ),
+                listOf(
                     KeySpec("∑", "\\sum_{}^{}", accent = true),
                     KeySpec("∏", "\\prod_{}^{}", accent = true),
-                    KeySpec("lim", "\\lim_{{} \\to {}}", accent = true)
+                    KeySpec("lim", "\\lim_{{} \\to {}}", accent = true),
+                    KeySpec("∂", "\\partial ", accent = true)
                 ),
                 listOf(
-                    KeySpec("→", "\\to "), KeySpec("±", "\\pm "), KeySpec("Δ", "\\Delta "),
-                    KeySpec("θ", "\\theta"), KeySpec("α", "\\alpha"), KeySpec("β", "\\beta")
+                    KeySpec("→", "\\to "), KeySpec("±", "\\pm "),
+                    KeySpec("Δ", "\\Delta "), KeySpec("θ", "\\theta")
                 ),
                 listOf(
-                    KeySpec("γ", "\\gamma"), KeySpec("λ", "\\lambda"), KeySpec("ω", "\\omega"),
-                    KeySpec("μ", "\\mu"), KeySpec("σ", "\\sigma"), KeySpec("v⃗", "\\vec{}", accent = true)
+                    KeySpec("α", "\\alpha"), KeySpec("β", "\\beta"),
+                    KeySpec("γ", "\\gamma"), KeySpec("λ", "\\lambda")
+                ),
+                listOf(
+                    KeySpec("ω", "\\omega"), KeySpec("μ", "\\mu"),
+                    KeySpec("σ", "\\sigma"), KeySpec("v⃗", "\\vec{}", accent = true)
                 )
             )
         } else {
@@ -632,25 +642,31 @@ private fun CalculusKeyGrid(
                     KeySpec("∫", "∫()", accent = true),
                     KeySpec("∫ₐᵇ", "∫(, 0, x)", accent = true),
                     KeySpec("d/dx", "d/dx()", accent = true),
-                    KeySpec("∂/∂x", "∂/∂x()", accent = true),
-                    KeySpec("∂/∂y", "∂/∂y()", accent = true),
                     KeySpec("∇", "∇()", accent = true)
                 ),
                 listOf(
+                    KeySpec("∂/∂x", "∂/∂x()", accent = true),
+                    KeySpec("∂/∂y", "∂/∂y()", accent = true),
                     KeySpec("∇²", "∇²()", accent = true),
-                    KeySpec("∑", "∑(, k, 1, 5)", accent = true),
+                    KeySpec("∑", "∑(, k, 1, 5)", accent = true)
+                ),
+                listOf(
                     KeySpec("∏", "∏(, k, 1, 5)", accent = true),
                     KeySpec("lim", "lim(, 0)", accent = true),
                     KeySpec("∛x", "cbrt()"),
                     KeySpec("|x|", "abs()")
                 ),
                 listOf(
-                    KeySpec("asin", "asin()"), KeySpec("acos", "acos()"), KeySpec("atan", "atan()"),
-                    KeySpec("sinh", "sinh()"), KeySpec("cosh", "cosh()"), KeySpec("tanh", "tanh()")
+                    KeySpec("asin", "asin()"), KeySpec("acos", "acos()"),
+                    KeySpec("atan", "atan()"), KeySpec("sinh", "sinh()")
                 ),
                 listOf(
-                    KeySpec("floor", "floor()"), KeySpec("ceil", "ceil()"), KeySpec("round", "round()"),
-                    KeySpec("sign", "signum()"), KeySpec("π", "pi", accent = true), KeySpec("e", "e", accent = true)
+                    KeySpec("cosh", "cosh()"), KeySpec("tanh", "tanh()"),
+                    KeySpec("floor", "floor()"), KeySpec("ceil", "ceil()")
+                ),
+                listOf(
+                    KeySpec("round", "round()"), KeySpec("sign", "signum()"),
+                    KeySpec("π", "pi", accent = true), KeySpec("e", "e", accent = true)
                 )
             )
         }
@@ -666,6 +682,7 @@ private fun TemplatesAndSlidersGrid(
     onInsertSlider: (String) -> Unit,
     onApplyPreset: (String) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val latexPresets = remember {
         listOf(
             FormulaPreset("Quadratic Formula", "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}"),
@@ -697,35 +714,35 @@ private fun TemplatesAndSlidersGrid(
         )
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = "My Animated Sliders",
-            color = TextSecondary,
-            fontSize = 11.sp,
+            color = cs.onSurfaceVariant,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold
         )
 
         if (parameters.isEmpty()) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = CardSurface,
-                border = BorderStroke(0.5.dp, SubtleDivider)
+                shape = RoundedCornerShape(14.dp),
+                color = cs.studioSurfaceLow,
+                border = BorderStroke(0.5.dp, cs.outlineVariant)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = null,
                         tint = AccentGold,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "No sliders yet — add one in the right panel under Add Motion & Variables.",
-                        color = TextSecondary,
-                        fontSize = 11.sp
+                        text = "No sliders yet — add one from the Sliders button in the bottom dock.",
+                        color = cs.onSurfaceVariant,
+                        fontSize = 11.5.sp
                     )
                 }
             }
@@ -734,19 +751,19 @@ private fun TemplatesAndSlidersGrid(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 parameters.forEach { param ->
                     val insertText = if (mode == MathInputMode.LATEX) "{{${param.name}:1}}" else param.name
                     Surface(
                         onClick = { onInsertSlider(insertText) },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = CircleShape,
                         color = AccentGold.copy(alpha = 0.14f),
                         border = BorderStroke(0.5.dp, AccentGold.copy(alpha = 0.7f)),
                         modifier = Modifier.height(40.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -770,51 +787,51 @@ private fun TemplatesAndSlidersGrid(
 
         Text(
             text = if (mode == MathInputMode.LATEX) "Classroom Equation Templates" else "Quick Curve Presets",
-            color = TextSecondary,
-            fontSize = 11.sp,
+            color = cs.onSurfaceVariant,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold
         )
 
         val presets = if (mode == MathInputMode.LATEX) latexPresets else formulaPresets
-        presets.chunked(3).forEach { rowPresets ->
+        presets.chunked(2).forEach { rowPresets ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 rowPresets.forEach { preset ->
                     Surface(
                         onClick = { onApplyPreset(preset.code) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = CardSurface,
-                        border = BorderStroke(0.5.dp, SubtleDivider),
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.studioSurfaceLow,
+                        border = BorderStroke(0.5.dp, cs.outlineVariant),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 52.dp)
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.Center
                         ) {
                             Text(
                                 text = preset.title,
-                                color = TextPrimary,
-                                fontSize = 12.sp,
+                                color = cs.onSurface,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = preset.code,
-                                color = TextSecondary,
+                                color = cs.onSurfaceVariant,
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
+                                fontSize = 10.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
-                repeat(3 - rowPresets.size) {
+                if (rowPresets.size == 1) {
                     Spacer(Modifier.weight(1f))
                 }
             }
@@ -857,20 +874,21 @@ private fun MathKeyButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cs = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = if (key.accent) AccentPrimary.copy(alpha = 0.14f) else CardSurfaceActive,
+        shape = RoundedCornerShape(12.dp),
+        color = if (key.accent) cs.primaryContainer else cs.studioSurfaceHigh,
         border = BorderStroke(
             0.5.dp,
-            if (key.accent) AccentPrimary.copy(alpha = 0.5f) else SubtleDivider
+            if (key.accent) cs.primary.copy(alpha = 0.55f) else cs.outlineVariant
         ),
-        modifier = modifier.height(44.dp)
+        modifier = modifier.height(46.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
                 text = key.display,
-                color = if (key.accent) AccentPrimary else TextPrimary,
+                color = if (key.accent) cs.onPrimaryContainer else cs.onSurface,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
@@ -884,39 +902,48 @@ private fun NavUtilityButton(
     label: String?,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
+    modifier: Modifier = Modifier,
     accent: Boolean = false,
     danger: Boolean = false,
     onClick: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     val tint = when {
-        danger -> StudioTheme.AccentRed
-        accent -> AccentPrimary
-        else -> TextPrimary
+        danger -> cs.error
+        accent -> cs.onPrimaryContainer
+        else -> cs.onSurface
     }
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
-        color = if (accent) AccentPrimary.copy(alpha = 0.16f) else CardSurface,
-        border = BorderStroke(0.5.dp, if (accent) AccentPrimary.copy(alpha = 0.55f) else SubtleDivider),
-        modifier = Modifier.height(34.dp)
+        shape = RoundedCornerShape(10.dp),
+        color = when {
+            danger -> cs.errorContainer.copy(alpha = 0.45f)
+            accent -> cs.primaryContainer
+            else -> cs.studioSurfaceLow
+        },
+        border = BorderStroke(
+            0.5.dp,
+            when {
+                danger -> cs.error.copy(alpha = 0.5f)
+                accent -> cs.primary.copy(alpha = 0.55f)
+                else -> cs.outlineVariant
+            }
+        ),
+        modifier = modifier.height(36.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = if (label != null) 9.dp else 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
+        Box(contentAlignment = Alignment.Center) {
             if (label == null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = contentDescription,
                     tint = tint,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             } else {
                 Text(
                     text = label,
                     color = tint,
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )

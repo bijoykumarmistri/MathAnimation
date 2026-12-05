@@ -1,9 +1,10 @@
 package com.bkm.mathanimation.ui.theme
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Unified Dark-Studio Tonal Design Tokens.
+ * Unified Dark-Studio Tonal Design Tokens + Material You (M3) surface extensions.
  */
 object StudioTheme {
     // Tonal surface hierarchy (deepest backdrop -> elevated cards)
@@ -29,6 +30,15 @@ object StudioTheme {
     val TextSecondary = Color(0xFF989AAA)
     val TextMuted = Color(0xFF66687A)
 }
+
+val ColorScheme.studioSurfaceLow: Color
+    get() = surfaceContainerLow
+
+val ColorScheme.studioSurface: Color
+    get() = surfaceContainer
+
+val ColorScheme.studioSurfaceHigh: Color
+    get() = surfaceContainerHigh
 
 val CanvasBackdrop = StudioTheme.CanvasBackdrop
 val StudioSurface = StudioTheme.StudioSurface

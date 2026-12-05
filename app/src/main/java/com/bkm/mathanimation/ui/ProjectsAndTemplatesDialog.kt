@@ -23,11 +23,16 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -37,12 +42,18 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,9 +61,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,16 +81,10 @@ import com.bkm.mathanimation.data.TemplateCategory
 import com.bkm.mathanimation.ui.components.StudioHairlineDivider
 import com.bkm.mathanimation.ui.components.StudioIconButton
 import com.bkm.mathanimation.ui.components.StudioSegmentedToggle
-import com.bkm.mathanimation.ui.theme.AccentPrimary
-import com.bkm.mathanimation.ui.theme.AccentPrimaryOnDark
-import com.bkm.mathanimation.ui.theme.CardSurface
-import com.bkm.mathanimation.ui.theme.CardSurfaceActive
-import com.bkm.mathanimation.ui.theme.PanelSurface
-import com.bkm.mathanimation.ui.theme.StudioSurface
 import com.bkm.mathanimation.ui.theme.StudioTheme
-import com.bkm.mathanimation.ui.theme.SubtleDivider
-import com.bkm.mathanimation.ui.theme.TextPrimary
-import com.bkm.mathanimation.ui.theme.TextSecondary
+import com.bkm.mathanimation.ui.theme.studioSurface
+import com.bkm.mathanimation.ui.theme.studioSurfaceHigh
+import com.bkm.mathanimation.ui.theme.studioSurfaceLow
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -89,7 +99,8 @@ fun ProjectsAndTemplatesDialog(
     currentHasAudio: Boolean,
     savedProjects: List<SavedProjectMeta>,
     onLoadTemplate: (SceneTemplate) -> Unit,
-    onCreateBlankProject: () -> Unit,
+    onCreateBlankProject: (String) -> Unit,
+    onRenameCurrentProject: (String) -> Unit = {},
     onSaveCurrentProject: () -> Unit,
     onOpenProject: (String) -> Unit,
     onExportProjectJson: (projectId: String, suggestedTitle: String) -> Unit,
@@ -100,11 +111,15 @@ fun ProjectsAndTemplatesDialog(
     var activeTab by remember { mutableStateOf(StudioHubTab.TEMPLATES) }
     var selectedCategory by remember { mutableStateOf<TemplateCategory?>(null) }
     var pendingDeleteMeta by remember { mutableStateOf<SavedProjectMeta?>(null) }
+    var showCreateBlankDialog by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
 
     val filteredTemplates = remember(selectedCategory) {
         if (selectedCategory == null) SceneTemplates.all
         else SceneTemplates.all.filter { it.category == selectedCategory }
     }
+
+    val cs = MaterialTheme.colorScheme
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -115,87 +130,95 @@ fun ProjectsAndTemplatesDialog(
         )
     ) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = PanelSurface,
-            border = BorderStroke(0.5.dp, SubtleDivider),
+            shape = RoundedCornerShape(24.dp),
+            color = cs.studioSurface,
+            border = BorderStroke(0.5.dp, cs.outlineVariant),
             modifier = Modifier
-                .fillMaxWidth(0.88f)
-                .fillMaxHeight(0.88f)
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.86f)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Top Header Row
-                Row(
+                // Portrait 2-Row Header
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(StudioSurface)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .background(cs.studioSurfaceLow)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Projects & Templates",
-                        color = TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    StudioSegmentedToggle(
-                        options = StudioHubTab.entries.map { it to it.label },
-                        selected = activeTab,
-                        onSelect = { activeTab = it },
-                        height = 30.dp,
-                        modifier = Modifier.width(196.dp)
-                    )
-
-                    Spacer(Modifier.weight(1f))
-
-                    OutlinedButton(
-                        onClick = onCreateBlankProject,
-                        border = BorderStroke(0.5.dp, SubtleDivider),
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(30.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            tint = TextPrimary,
-                            modifier = Modifier.size(14.dp)
+                        Text(
+                            text = "Projects & Templates",
+                            color = cs.onSurface,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text("Blank", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        StudioIconButton(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            onClick = onDismiss,
+                            tint = cs.onSurfaceVariant,
+                            size = 34.dp,
+                            iconSize = 18.dp
+                        )
                     }
 
-                    Button(
-                        onClick = onImportJsonClick,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AccentPrimary.copy(alpha = 0.16f),
-                            contentColor = AccentPrimary
-                        ),
-                        border = BorderStroke(0.5.dp, AccentPrimary.copy(alpha = 0.65f)),
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(30.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FileDownload,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
+                        StudioSegmentedToggle(
+                            options = StudioHubTab.entries.map { it to it.label },
+                            selected = activeTab,
+                            onSelect = { activeTab = it },
+                            height = 34.dp,
+                            modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text("Import JSON", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
 
-                    StudioIconButton(
-                        icon = Icons.Rounded.Close,
-                        contentDescription = "Close",
-                        onClick = onDismiss,
-                        tint = TextSecondary,
-                        size = 30.dp,
-                        iconSize = 16.dp
-                    )
+                        OutlinedButton(
+                            onClick = { showCreateBlankDialog = true },
+                            border = BorderStroke(0.5.dp, cs.outlineVariant),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = cs.onSurface,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text("Blank", color = cs.onSurface, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+
+                        FilledTonalButton(
+                            onClick = onImportJsonClick,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = cs.primaryContainer,
+                                contentColor = cs.onPrimaryContainer
+                            ),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FileDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text("JSON", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
 
                 StudioHairlineDivider()
@@ -231,11 +254,11 @@ fun ProjectsAndTemplatesDialog(
                             }
 
                             LazyVerticalGrid(
-                                columns = GridCells.Fixed(3),
+                                columns = GridCells.Fixed(2),
                                 modifier = Modifier.fillMaxSize(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                                contentPadding = PaddingValues(bottom = 6.dp)
+                                contentPadding = PaddingValues(bottom = 8.dp)
                             ) {
                                 items(filteredTemplates, key = { it.id }) { template ->
                                     TemplateCard(
@@ -263,14 +286,16 @@ fun ProjectsAndTemplatesDialog(
                                 Button(
                                     onClick = onSaveCurrentProject,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = AccentPrimary,
-                                        contentColor = AccentPrimaryOnDark
+                                        containerColor = cs.primary,
+                                        contentColor = cs.onPrimary
                                     ),
-                                    shape = RoundedCornerShape(50),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                    modifier = Modifier.height(34.dp)
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Save, null, modifier = Modifier.size(15.dp))
+                                    Icon(Icons.Rounded.Save, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = "Save \"$currentTitle\"",
@@ -281,30 +306,38 @@ fun ProjectsAndTemplatesDialog(
                                     )
                                 }
 
-                                if (anyHasAudio) {
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(StudioTheme.AccentTeal.copy(alpha = 0.14f))
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Info,
-                                            contentDescription = null,
-                                            tint = StudioTheme.AccentTeal,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Note: JSON backup saves all animations & equations (audio files stay on this device).",
-                                            color = TextPrimary,
-                                            fontSize = 10.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                StudioIconButton(
+                                    icon = Icons.Rounded.Edit,
+                                    contentDescription = "Rename Current Project",
+                                    onClick = { showRenameDialog = true },
+                                    tint = cs.primary,
+                                    size = 40.dp,
+                                    iconSize = 18.dp
+                                )
+                            }
+
+                            if (anyHasAudio) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(StudioTheme.AccentTeal.copy(alpha = 0.14f))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Info,
+                                        contentDescription = null,
+                                        tint = StudioTheme.AccentTeal,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "JSON backup saves all animations & equations (audio files stay on this device).",
+                                        color = cs.onSurface,
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp
+                                    )
                                 }
                             }
 
@@ -317,7 +350,7 @@ fun ProjectsAndTemplatesDialog(
                                 ) {
                                     Text(
                                         text = "No saved projects yet. Tap Save above or import a JSON backup.",
-                                        color = TextSecondary,
+                                        color = cs.onSurfaceVariant,
                                         fontSize = 12.sp
                                     )
                                 }
@@ -326,8 +359,8 @@ fun ProjectsAndTemplatesDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    contentPadding = PaddingValues(bottom = 6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    contentPadding = PaddingValues(bottom = 8.dp)
                                 ) {
                                     items(savedProjects, key = { it.id }) { meta ->
                                         SavedProjectRow(
@@ -349,15 +382,15 @@ fun ProjectsAndTemplatesDialog(
     pendingDeleteMeta?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDeleteMeta = null },
-            shape = RoundedCornerShape(18.dp),
-            containerColor = PanelSurface,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
-            title = { Text("Delete Project?", fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = cs.studioSurface,
+            titleContentColor = cs.onSurface,
+            textContentColor = cs.onSurfaceVariant,
+            title = { Text("Delete Project?", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
             text = {
                 Text(
                     text = "Remove \"${target.title}\" from saved projects? This cannot be undone.",
-                    fontSize = 12.sp
+                    fontSize = 13.sp
                 )
             },
             confirmButton = {
@@ -366,10 +399,10 @@ fun ProjectsAndTemplatesDialog(
                         onDeleteProject(target.id)
                         pendingDeleteMeta = null
                     },
-                    shape = RoundedCornerShape(50),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = StudioTheme.AccentRed,
-                        contentColor = Color.White
+                        containerColor = cs.error,
+                        contentColor = cs.onError
                     )
                 ) {
                     Text("Delete", fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -377,11 +410,133 @@ fun ProjectsAndTemplatesDialog(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteMeta = null }) {
-                    Text("Cancel", color = TextSecondary, fontSize = 12.sp)
+                    Text("Cancel", color = cs.onSurfaceVariant, fontSize = 12.sp)
                 }
             }
         )
     }
+
+    if (showCreateBlankDialog) {
+        ProjectNamePromptDialog(
+            dialogTitle = "New Blank Project",
+            confirmLabel = "Create",
+            initialName = "Untitled Math Scene",
+            onConfirm = { name ->
+                showCreateBlankDialog = false
+                onCreateBlankProject(name)
+            },
+            onDismiss = { showCreateBlankDialog = false }
+        )
+    }
+
+    if (showRenameDialog) {
+        ProjectNamePromptDialog(
+            dialogTitle = "Rename Project",
+            confirmLabel = "Rename",
+            initialName = currentTitle,
+            onConfirm = { name ->
+                showRenameDialog = false
+                onRenameCurrentProject(name)
+            },
+            onDismiss = { showRenameDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun ProjectNamePromptDialog(
+    dialogTitle: String,
+    confirmLabel: String,
+    initialName: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val focusRequester = remember { FocusRequester() }
+    var nameValue by remember(initialName) {
+        mutableStateOf(
+            TextFieldValue(
+                text = initialName,
+                selection = TextRange(0, initialName.length)
+            )
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(60L)
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    fun submit() {
+        val cleaned = nameValue.text.trim().ifBlank { "Untitled Math Scene" }
+        onConfirm(cleaned)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = cs.studioSurface,
+        titleContentColor = cs.onSurface,
+        textContentColor = cs.onSurfaceVariant,
+        title = { Text(dialogTitle, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Enter a name for your math animation project:",
+                    fontSize = 12.5.sp,
+                    color = cs.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = nameValue,
+                    onValueChange = { nameValue = it },
+                    singleLine = true,
+                    placeholder = { Text("Untitled Math Scene", fontSize = 13.sp) },
+                    trailingIcon = {
+                        if (nameValue.text.isNotEmpty()) {
+                            IconButton(onClick = { nameValue = TextFieldValue("") }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Clear,
+                                    contentDescription = "Clear name",
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = cs.primary,
+                        unfocusedBorderColor = cs.outlineVariant,
+                        focusedTextColor = cs.onSurface,
+                        unfocusedTextColor = cs.onSurface,
+                        cursorColor = cs.primary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { submit() },
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = cs.primary,
+                    contentColor = cs.onPrimary
+                )
+            ) {
+                Text(confirmLabel, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = cs.onSurfaceVariant, fontSize = 12.sp)
+            }
+        }
+    )
 }
 
 @Composable
@@ -390,18 +545,19 @@ private fun CategoryFilterChip(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = if (selected) AccentPrimary.copy(alpha = 0.2f) else CardSurfaceActive,
-        border = BorderStroke(0.5.dp, if (selected) AccentPrimary else SubtleDivider)
+        shape = CircleShape,
+        color = if (selected) cs.primaryContainer else cs.studioSurfaceHigh,
+        border = BorderStroke(0.5.dp, if (selected) cs.primary else cs.outlineVariant)
     ) {
         Text(
             text = label,
-            color = if (selected) AccentPrimary else TextPrimary,
-            fontSize = 11.sp,
+            color = if (selected) cs.onPrimaryContainer else cs.onSurface,
+            fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
         )
     }
 }
@@ -412,11 +568,12 @@ private fun TemplateCard(
     onOpen: () -> Unit
 ) {
     val accent = Color(template.accentColorHex)
+    val cs = MaterialTheme.colorScheme
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = CardSurface,
-        border = BorderStroke(0.5.dp, SubtleDivider),
+        shape = RoundedCornerShape(16.dp),
+        color = cs.studioSurfaceLow,
+        border = BorderStroke(0.5.dp, cs.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -436,24 +593,28 @@ private fun TemplateCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val badgeAccent = if (template.is3D) StudioTheme.AccentRed else AccentPrimary
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val badgeAccent = if (template.is3D) StudioTheme.AccentRed else cs.primary
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
+                            shape = CircleShape,
                             color = badgeAccent.copy(alpha = 0.16f),
                             border = BorderStroke(0.5.dp, badgeAccent.copy(alpha = 0.65f))
                         ) {
                             Text(
                                 text = if (template.is3D) "3D" else "2D",
                                 color = badgeAccent,
-                                fontSize = 10.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                         Text(
                             text = template.category.label,
-                            color = TextSecondary,
+                            color = cs.onSurfaceVariant,
                             fontSize = 10.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -462,7 +623,7 @@ private fun TemplateCard(
 
                     Text(
                         text = "${template.durationSec.roundToInt()}s",
-                        color = TextSecondary,
+                        color = cs.onSurfaceVariant,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp
                     )
@@ -470,7 +631,7 @@ private fun TemplateCard(
 
                 Text(
                     text = template.title,
-                    color = TextPrimary,
+                    color = cs.onSurface,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -479,13 +640,13 @@ private fun TemplateCard(
 
                 Text(
                     text = template.subtitle,
-                    color = TextSecondary,
+                    color = cs.onSurfaceVariant,
                     fontSize = 11.sp,
-                    maxLines = 1,
+                    maxLines = 2,
+                    minLines = 2,
+                    lineHeight = 14.sp,
                     overflow = TextOverflow.Ellipsis
                 )
-
-                Spacer(Modifier.height(2.dp))
 
                 Button(
                     onClick = onOpen,
@@ -494,15 +655,15 @@ private fun TemplateCard(
                         contentColor = accent
                     ),
                     border = BorderStroke(0.5.dp, accent.copy(alpha = 0.6f)),
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(vertical = 5.dp),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(vertical = 4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(30.dp)
+                        .height(34.dp)
                 ) {
                     Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Open Template", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Open", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -516,85 +677,100 @@ private fun SavedProjectRow(
     onExportJson: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val badgeAccent = if (meta.is3DMode) StudioTheme.AccentRed else AccentPrimary
+    val cs = MaterialTheme.colorScheme
+    val badgeAccent = if (meta.is3DMode) StudioTheme.AccentRed else cs.primary
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = CardSurface,
-        border = BorderStroke(0.5.dp, SubtleDivider),
+        shape = RoundedCornerShape(16.dp),
+        color = cs.studioSurfaceLow,
+        border = BorderStroke(0.5.dp, cs.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onOpen)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = badgeAccent.copy(alpha = 0.16f),
-                border = BorderStroke(0.5.dp, badgeAccent.copy(alpha = 0.65f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = if (meta.is3DMode) "3D" else "2D",
-                    color = badgeAccent,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = badgeAccent.copy(alpha = 0.16f),
+                    border = BorderStroke(0.5.dp, badgeAccent.copy(alpha = 0.65f))
+                ) {
+                    Text(
+                        text = if (meta.is3DMode) "3D" else "2D",
+                        color = badgeAccent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = meta.title,
+                        color = cs.onSurface,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val audioTag = if (meta.audioCount > 0) " • ${meta.audioCount} audio" else ""
+                    Text(
+                        text = "${meta.clipCount} items • ${String.format(Locale.US, "%.1fs", meta.durationSec)}$audioTag",
+                        color = cs.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledTonalButton(
+                    onClick = onOpen,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Open", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                OutlinedButton(
+                    onClick = onExportJson,
+                    border = BorderStroke(0.5.dp, cs.primary.copy(alpha = 0.6f)),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                ) {
+                    Icon(Icons.Rounded.FileUpload, null, tint = cs.primary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Export JSON", color = cs.primary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                StudioIconButton(
+                    icon = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Delete Project",
+                    onClick = onDelete,
+                    tint = StudioTheme.AccentRed,
+                    size = 34.dp,
+                    iconSize = 17.dp
                 )
             }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = meta.title,
-                    color = TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val audioTag = if (meta.audioCount > 0) " • ${meta.audioCount} audio" else ""
-                Text(
-                    text = "${meta.clipCount} items • ${String.format(Locale.US, "%.1fs", meta.durationSec)}$audioTag",
-                    color = TextSecondary,
-                    fontSize = 11.sp
-                )
-            }
-
-            OutlinedButton(
-                onClick = onOpen,
-                border = BorderStroke(0.5.dp, SubtleDivider),
-                shape = RoundedCornerShape(50),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                modifier = Modifier.height(28.dp)
-            ) {
-                Icon(Icons.Rounded.FolderOpen, null, tint = TextPrimary, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Open", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-            }
-
-            OutlinedButton(
-                onClick = onExportJson,
-                border = BorderStroke(0.5.dp, AccentPrimary.copy(alpha = 0.6f)),
-                shape = RoundedCornerShape(50),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                modifier = Modifier.height(28.dp)
-            ) {
-                Icon(Icons.Rounded.FileUpload, null, tint = AccentPrimary, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Export JSON", color = AccentPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            }
-
-            StudioIconButton(
-                icon = Icons.Rounded.DeleteOutline,
-                contentDescription = "Delete Project",
-                onClick = onDelete,
-                tint = StudioTheme.AccentRed,
-                size = 28.dp,
-                iconSize = 16.dp
-            )
         }
     }
 }

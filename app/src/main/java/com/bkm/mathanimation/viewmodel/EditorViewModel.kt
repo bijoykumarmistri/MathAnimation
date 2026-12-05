@@ -39,7 +39,6 @@ import com.bkm.mathanimation.model.MathClip
 import com.bkm.mathanimation.model.MathObject
 import com.bkm.mathanimation.model.MathParameter
 import com.bkm.mathanimation.model.MathProject
-import com.bkm.mathanimation.model.SampleProjects
 import com.bkm.mathanimation.model.ScalarKeyframe
 import com.bkm.mathanimation.model.ShapeMorphStage
 import com.bkm.mathanimation.model.ShapeType
@@ -100,7 +99,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiFeedbackMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val uiFeedbackMessage: SharedFlow<String> = _uiFeedbackMessage.asSharedFlow()
 
-    private val _project = MutableStateFlow(SampleProjects.eulerAndSineWave)
+    private val _project = MutableStateFlow(projectRepository.createBlankProject())
     val project: StateFlow<MathProject> = _project.asStateFlow()
 
     private val _currentTimeSec = MutableStateFlow(0f)
@@ -2040,6 +2039,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun renameCurrentProject(newTitle: String) {
+        val trimmed = newTitle.trim()
+        if (trimmed.isBlank()) return
+        val current = _project.value
+        if (current.title == trimmed) return
+        pushUndoSnapshot(current)
+        _project.value = current.copy(title = trimmed)
+    }
+
     fun createNewProject(title: String) {
         createBlankProject(title)
     }
@@ -2116,6 +2124,79 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    fun applyAiSceneReplace(parsedProject: MathProject) {
+        pause()
+        if (_isRecordingVoiceover.value) stopVoiceoverRecording()
+        val previous = _project.value
+        if (previous.clips.isNotEmpty() || previous.audioClips.isNotEmpty()) {
+            viewModelScope.launch {
+                autoSaveProjectIfNeeded(previous)
+                _savedProjects.value = projectRepository.listProjects()
+            }
+        }
+        pushUndoSnapshot(previous)
+        deselectAll()
+        _currentTimeSec.value = 0f
+        _project.value = parsedProject
+        previewAudioPlayer.syncToPlayback(parsedProject.audioClips, 0f, false)
+        _uiFeedbackMessage.tryEmit("AI Scene built — tap Play or drag anything to edit!")
+    }
+
+    fun applyAiSceneMergeAtPlayhead(parsedProject: MathProject) {
+        pause()
+        if (_isRecordingVoiceover.value) stopVoiceoverRecording()
+        val current = _project.value
+        pushUndoSnapshot(current)
+
+        val offset = _currentTimeSec.value.coerceAtLeast(0f)
+        val baseZOffset = (current.clips.maxOfOrNull { it.zOrder } ?: 0) + 1
+
+        val placedClips = ArrayList<MathClip>(current.clips.size + parsedProject.clips.size)
+        placedClips.addAll(current.clips)
+
+        val shiftedClips = parsedProject.clips.mapIndexed { idx, clip ->
+            val shiftedStart = clip.startTimeSec + offset
+            val openTrack = findOpenTrack(placedClips, shiftedStart, clip.durationSec)
+            val shifted = clip.copy(
+                startTimeSec = shiftedStart,
+                trackIndex = openTrack,
+                zOrder = baseZOffset + idx
+            )
+            placedClips.add(shifted)
+            shifted
+        }
+
+        val existingParamNames = current.parameters.map { it.name }.toSet()
+        val mergedParams = current.parameters + parsedProject.parameters
+            .filterNot { it.name in existingParamNames }
+            .map { param ->
+                param.copy(
+                    keyframes = param.keyframes.map { k -> k.copy(timeSec = k.timeSec + offset) }
+                )
+            }
+
+        val shiftedCamKeys = parsedProject.cameraKeyframes.map { k ->
+            k.copy(timeSec = k.timeSec + offset)
+        }
+        val mergedCamKeys = (current.cameraKeyframes + shiftedCamKeys).sortedBy { it.timeSec }
+
+        val newDuration = maxOf(
+            current.durationSec,
+            shiftedClips.maxOfOrNull { it.startTimeSec + it.durationSec } ?: current.durationSec
+        )
+
+        _project.value = current.copy(
+            durationSec = newDuration,
+            is3DMode = current.is3DMode || parsedProject.is3DMode,
+            parameters = mergedParams,
+            cameraKeyframes = mergedCamKeys,
+            clips = current.clips + shiftedClips
+        )
+        _uiFeedbackMessage.tryEmit(
+            "Added ${parsedProject.clips.size} AI clips at ${String.format(java.util.Locale.US, "%.1fs", offset)}"
+        )
     }
 
     private fun switchProjectCleanly(nextProject: MathProject) {
@@ -2245,6 +2326,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         cancelExport()
         recordingJob?.cancel()
         recordingJob = null
+        updateCheckJob?.cancel()
+        updateCheckJob = null
         voiceoverRecorder.release()
         previewAudioPlayer.release()
         latexCache.clear()

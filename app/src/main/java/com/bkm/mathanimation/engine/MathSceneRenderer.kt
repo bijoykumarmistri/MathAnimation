@@ -178,7 +178,13 @@ class MathSceneRenderer(
         solidProjVis = BooleanArray(newCap)
     }
 
+    fun releaseScratch() {
+        waveInterferenceRenderer.release()
+        solidVisibleFaces.clear()
+    }
+
     fun release() {
+        releaseScratch()
         latexCache.clear()
         expressionCache.clear()
     }

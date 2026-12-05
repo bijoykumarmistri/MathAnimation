@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,22 +43,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.bkm.mathanimation.ui.theme.AccentPrimary
-import com.bkm.mathanimation.ui.theme.AccentPrimaryOnDark
-import com.bkm.mathanimation.ui.theme.CanvasBackdrop
-import com.bkm.mathanimation.ui.theme.CardSurface
-import com.bkm.mathanimation.ui.theme.CardSurfaceActive
-import com.bkm.mathanimation.ui.theme.PanelSurface
-import com.bkm.mathanimation.ui.theme.SubtleDivider
-import com.bkm.mathanimation.ui.theme.TextMuted
-import com.bkm.mathanimation.ui.theme.TextPrimary
-import com.bkm.mathanimation.ui.theme.TextSecondary
+import com.bkm.mathanimation.ui.theme.studioSurface
+import com.bkm.mathanimation.ui.theme.studioSurfaceHigh
+import com.bkm.mathanimation.ui.theme.studioSurfaceLow
 import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Compact dark-studio numeric keypad dialog (`width = 260.dp`) designed for landscape
- * touchscreens so exact numbers can be entered without opening the full-screen QWERTY IME.
+ * Compact dark-studio numeric keypad dialog designed for portrait touchscreens
+ * so exact numbers can be entered without opening the full-screen QWERTY IME.
  */
 @Composable
 fun NumberPadDialog(
@@ -71,6 +67,7 @@ fun NumberPadDialog(
 
     val parsed = input.toFloatOrNull()
     val canApply = parsed != null
+    val cs = MaterialTheme.colorScheme
 
     fun appendDigit(digit: String) {
         if (replaceOnNextDigit) {
@@ -124,14 +121,16 @@ fun NumberPadDialog(
         )
     ) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = PanelSurface,
-            border = BorderStroke(0.5.dp, SubtleDivider),
-            modifier = Modifier.width(260.dp)
+            shape = RoundedCornerShape(24.dp),
+            color = cs.studioSurface,
+            border = BorderStroke(0.5.dp, cs.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth(0.84f)
+                .widthIn(max = 320.dp)
         ) {
             Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Title + range hint
                 Row(
@@ -141,8 +140,8 @@ fun NumberPadDialog(
                 ) {
                     Text(
                         text = title,
-                        color = TextPrimary,
-                        fontSize = 12.sp,
+                        color = cs.onSurface,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -151,7 +150,7 @@ fun NumberPadDialog(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = "${formatEditableFloat(range.start)} to ${formatEditableFloat(range.endInclusive)}",
-                        color = TextMuted,
+                        color = cs.onSurfaceVariant,
                         style = TextStyle(
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,
@@ -165,23 +164,23 @@ fun NumberPadDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(CanvasBackdrop)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.studioSurfaceLow)
                         .border(
                             width = 1.dp,
-                            color = if (replaceOnNextDigit) AccentPrimary.copy(alpha = 0.55f) else SubtleDivider,
-                            shape = RoundedCornerShape(10.dp)
+                            color = if (replaceOnNextDigit) cs.primary.copy(alpha = 0.65f) else cs.outlineVariant,
+                            shape = RoundedCornerShape(14.dp)
                         )
-                        .padding(start = 12.dp, end = 4.dp),
+                        .padding(start = 14.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = input.ifEmpty { "0" },
-                        color = if (input.isEmpty()) TextMuted else TextPrimary,
+                        color = if (input.isEmpty()) cs.onSurfaceVariant else cs.onSurface,
                         style = TextStyle(
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 18.sp,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum"
                         ),
@@ -191,15 +190,15 @@ fun NumberPadDialog(
                     )
                     Surface(
                         onClick = ::backspace,
-                        shape = RoundedCornerShape(8.dp),
-                        color = CardSurface,
-                        modifier = Modifier.size(34.dp)
+                        shape = RoundedCornerShape(10.dp),
+                        color = cs.studioSurfaceHigh,
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Backspace,
                                 contentDescription = "Backspace",
-                                tint = TextSecondary,
+                                tint = cs.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -214,11 +213,11 @@ fun NumberPadDialog(
                     listOf("±", "0", ".")
                 )
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     rows.forEach { rowKeys ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             rowKeys.forEach { key ->
                                 val isSymbol = key == "±" || key == "."
@@ -230,19 +229,19 @@ fun NumberPadDialog(
                                             else -> appendDigit(key)
                                         }
                                     },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isSymbol) CardSurfaceActive else CardSurface,
-                                    border = BorderStroke(0.5.dp, SubtleDivider),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSymbol) cs.primaryContainer else cs.studioSurfaceHigh,
+                                    border = BorderStroke(0.5.dp, cs.outlineVariant),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(38.dp)
+                                        .height(44.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
                                             text = key,
-                                            color = if (isSymbol) AccentPrimary else TextPrimary,
+                                            color = if (isSymbol) cs.onPrimaryContainer else cs.onSurface,
                                             fontFamily = FontFamily.Monospace,
-                                            fontSize = 16.sp,
+                                            fontSize = 17.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             textAlign = TextAlign.Center
                                         )
@@ -261,16 +260,16 @@ fun NumberPadDialog(
                 ) {
                     TextButton(
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(vertical = 6.dp),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(40.dp)
                     ) {
                         Text(
                             text = "Cancel",
-                            color = TextSecondary,
-                            fontSize = 12.sp,
+                            color = cs.onSurfaceVariant,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -281,21 +280,21 @@ fun NumberPadDialog(
                             onDismiss()
                         },
                         enabled = canApply,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = AccentPrimary,
-                            contentColor = AccentPrimaryOnDark,
-                            disabledContainerColor = CardSurfaceActive,
-                            disabledContentColor = TextMuted
+                            containerColor = cs.primary,
+                            contentColor = cs.onPrimary,
+                            disabledContainerColor = cs.studioSurfaceHigh,
+                            disabledContentColor = cs.onSurfaceVariant.copy(alpha = 0.4f)
                         ),
-                        contentPadding = PaddingValues(vertical = 6.dp),
+                        contentPadding = PaddingValues(vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(40.dp)
                     ) {
                         Text(
                             text = "Apply",
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
